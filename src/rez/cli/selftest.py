@@ -27,6 +27,7 @@ src_rez_dir = os.path.dirname(cli_dir)
 tests_dir = os.path.join(src_rez_dir, 'tests')
 
 all_module_tests = []
+test_modules_map = {}
 
 
 def setup_parser(parser, completions: bool = False):
@@ -56,20 +57,44 @@ def setup_parser(parser, completions: bool = False):
     from typing import cast
     from importlib.abc import PathEntryFinder
 
-    # find unit tests
+    # find unit tests (recursively into test subpackages)
     tests = []
     prefix = "test_"
-    for importer, name, ispkg in iter_modules([tests_dir]):
-        importer = cast(PathEntryFinder, importer)
 
-        if not ispkg and name.startswith(prefix):
-            spec = importer.find_spec(name)
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[name] = module
-            spec.loader.exec_module(module)
-            name_ = name[len(prefix):]
-            all_module_tests.append(name_)
-            tests.append((name_, module))
+    def _walk_test_modules(base_dir, pkg_parts=()):
+        for importer, name, ispkg in iter_modules([base_dir]):
+            if name.startswith("__"):
+                continue
+            if ispkg:
+                yield from _walk_test_modules(
+                    os.path.join(base_dir, name), pkg_parts + (name,)
+                )
+            elif name.startswith(prefix):
+                yield importer, name, pkg_parts
+
+    for importer, name, pkg_parts in _walk_test_modules(tests_dir):
+        importer = cast(PathEntryFinder, importer)
+        spec = importer.find_spec(name)
+        module = importlib.util.module_from_spec(spec)
+        pkg_name = ".".join(("rez", "tests") + pkg_parts)
+        dotted_name = f"{pkg_name}.{name}"
+        if pkg_parts:
+            try:
+                pkg_mod = importlib.import_module(pkg_name)
+                setattr(pkg_mod, name, module)
+            except ImportError:
+                pass
+        sys.modules[name if not pkg_parts else dotted_name] = module
+        spec.loader.exec_module(module)
+        flag_parts = [
+            p[len(prefix):] if p.startswith(prefix) else p
+            for p in pkg_parts
+        ] + [name[len(prefix):]]
+        name_ = "-".join(flag_parts)
+        rel_path = os.path.join(*pkg_parts, f"{name}.py")
+        all_module_tests.append(name_)
+        test_modules_map[name_] = (dotted_name, rel_path)
+        tests.append((name_, module))
 
     # create argparse entry for each module's unit test
     for name, module in sorted(tests):
@@ -114,7 +139,10 @@ def command(opts, parser, extra_arg_groups=None) -> None:
 def run_unittest(module_tests, tests, verbosity) -> None:
     from unittest.main import main
 
-    module_tests = [("rez.tests.test_%s" % x) for x in sorted(module_tests)]
+    module_tests = [
+        test_modules_map[x][0] if x in test_modules_map else ("rez.tests.test_%s" % x)
+        for x in sorted(module_tests)
+    ]
     tests = module_tests + tests
 
     argv = [sys.argv[0]] + tests
@@ -142,7 +170,13 @@ def run_pytest(module_tests, tests, verbosity, extra_arg_groups) -> None:
         if specifier:
             test_specifications.append(specifier)
 
-    module_tests = [os.path.join(tests_dir, f"test_{x}.py") for x in sorted(module_tests)]
+    module_tests = [
+        os.path.join(
+            tests_dir,
+            test_modules_map[x][1] if x in test_modules_map else f"test_{x}.py",
+        )
+        for x in sorted(module_tests)
+    ]
     tests = module_tests + test_specifications
 
     argv = tests[:]
