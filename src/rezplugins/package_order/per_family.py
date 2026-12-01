@@ -2,6 +2,9 @@
 # Copyright Contributors to the Rez Project
 
 
+"""
+Applies different orderers per package family
+"""
 from __future__ import annotations
 
 from typing import Any, Callable, Iterable, TYPE_CHECKING

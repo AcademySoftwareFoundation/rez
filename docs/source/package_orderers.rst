@@ -12,14 +12,18 @@ Higher versions can still be accessed if explicitly requested.
 Configuration
 =============
 
-Package orderers can be configured in the ``rezconfig.py`` via the :data:`package_orderers` setting.
+Package orderers can be configured in ``rezconfig.py`` via the top-level :data:`package_orderers` setting.
+Because :data:`package_orderers` is a top-level configuration setting (rather than a
+``plugins.package_order`` entry under :data:`plugins`), it supports JSON environment-variable
+overrides while passing per-orderer constructor arguments directly to each orderer plugin's
+``from_pod()`` method.
 
 Environment Variable Configuration
 ==================================
 
-Like any rez setting, :data:`package_orderers` can be overridden at runtime via
+Like other top-level rez settings, :data:`package_orderers` can be overridden at runtime via
 the :envvar:`REZ_XXX_JSON` environment variable mechanism documented in
-:doc:`configuring_rez`. The value must be a JSON-encoded list of orderer
+:doc:`configuring_rez` (as :envvar:`REZ_PACKAGE_ORDERERS_JSON`). The value must be a JSON-encoded list of orderer
 definitions, using the same structure as the :data:`package_orderers` setting:
 
 .. code-block:: bash
@@ -28,7 +32,9 @@ definitions, using the same structure as the :data:`package_orderers` setting:
 
 This is useful for configuring orderers with constructor arguments (such as
 timestamp cutoffs or custom version priority ranges) without modifying
-``rezconfig.py``.
+``rezconfig.py``. Note that any plugin-level settings defined under ``plugins.package_order``
+(``config.plugins.package_order.*``) still follow the general :ref:`config-plugins` rule and
+cannot be overridden with ``REZ_*`` environment variables.
 
 .. note::
 
@@ -212,20 +218,18 @@ package. You would use ``no_order`` in ``per_family`` to do this.
 Custom orderers
 ===============
 
-It is possible to create custom orderers using the API. The preferred approach
-is to create a plugin in ``rezplugins/package_order/``. Alternatively, you can
-subclass :class:`rez.package_order.PackageOrder` and register the orderer using
+It is possible to create custom orderers as :doc:`plugins <plugins>` or using the API.
+The preferred approach for persistent, facility-wide orderers is to implement a
+``package_order`` plugin (via :ref:`rezplugins-structure` or :ref:`plugin-entry-points`),
+returning your :class:`~rez.package_order.PackageOrder` subclass from
+``register_plugin()``. Alternatively, you can subclass
+:class:`rez.package_order.PackageOrder` and register the orderer dynamically using
 :func:`rez.package_order.register_orderer` (API-based registration).
-
-.. note::
-
-   The plugin system is preferred for persistent, facility-wide orderers.
-   Use ``register_orderer()`` for dynamic or programmatic registration.
 
 .. seealso::
 
    For plugin-based orderer examples, see the built-in orderers in
-   ``src/rezplugins/package_order/``.
+   :gh-rez:`src/rezplugins/package_order`.
 
 .. note::
 
@@ -235,11 +239,13 @@ subclass :class:`rez.package_order.PackageOrder` and register the orderer using
    the set of affected packages to others.
 
 
-.. code-block:: python
-   :caption: rezconfig.py
+Plugin example (``rezplugins/package_order/my_orderer.py``):
 
+.. code-block:: python
+   :caption: my_orderer.py
+
+   from rez.package_order import PackageOrder
    from rez.version import Version
-   from rez.package_order import PackageOrder, register_orderer
 
 
    class MyOrderer(PackageOrder):
@@ -265,6 +271,17 @@ subclass :class:`rez.package_order.PackageOrder` and register the orderer using
        def from_pod(cls, data):
            pass
 
+
+   def register_plugin():
+       return MyOrderer
+
+API-based registration (e.g. in ``rezconfig.py``):
+
+.. code-block:: python
+   :caption: rezconfig.py
+
+   from rez.package_order import register_orderer
+   from my_orderer import MyOrderer
 
    register_orderer(MyOrderer)
 

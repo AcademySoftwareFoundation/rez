@@ -482,6 +482,7 @@ package_filter = None
 # This will affect the order of version resolution.
 # This can be used to ensure that specific version have priority over others.
 # Higher versions can still be accessed if explicitly requested.
+# See :doc:`package_orderers` for details, built-in types, and examples.
 package_orderers = None
 
 # If True, unversioned packages are allowed. Solve times are slightly better if
@@ -960,10 +961,13 @@ prefix_prompt = True
 # All string values in plugin settings can reference properties of the ``system``
 # object, such as ``{system.user}``.
 #
-# Unlike other rez settings, plugin settings cannot be overridden with
-# ``REZ_*`` environment variables. The settings below are provided by rez's
-# built-in plugins. Installed third-party plugins can provide additional
-# settings and defaults.
+# Unlike other rez settings, plugin settings under ``plugins`` cannot be
+# overridden with ``REZ_*`` environment variables. (Some plugin types, such as
+# ``package_order``, are selected and configured via top-level settings like
+# :data:`package_orderers`, which do support :envvar:`REZ_XXX_JSON` overrides
+# such as :envvar:`REZ_PACKAGE_ORDERERS_JSON`.) The settings below are provided
+# by rez's built-in plugins. Installed third-party plugins can provide
+# additional settings and defaults.
 #
 # Plugin types and implementations not listed here have no built-in settings.
 #

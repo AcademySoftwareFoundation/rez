@@ -2,6 +2,9 @@
 # Copyright Contributors to the Rez Project
 
 
+"""
+Prioritizes versions at or below a split version
+"""
 from __future__ import annotations
 
 from typing import Any, TYPE_CHECKING

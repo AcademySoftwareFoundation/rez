@@ -393,7 +393,7 @@ def register_orderer(cls: type[PackageOrder]) -> bool:
 
     This is the API-based registration pathway, useful for dynamic or
     programmatic orderer registration. For persistent, facility-wide
-    orderers, it is preferred to use :doc:`plugins <plugins>`.
+    orderers, it is preferred to use :doc:`plugins </plugins>`.
 
     Args:
         cls (type[PackageOrder]): Package order class to register.

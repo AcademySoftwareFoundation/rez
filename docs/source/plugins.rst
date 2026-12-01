@@ -151,6 +151,7 @@ There is one entry-point per :ref:`plugin type <plugin-types>`:
 * ``rez.plugins.build_process``
 * ``rez.plugins.build_system``
 * ``rez.plugins.command``
+* ``rez.plugins.package_order``
 * ``rez.plugins.package_repository``
 * ``rez.plugins.release_hook``
 * ``rez.plugins.release_vcs``

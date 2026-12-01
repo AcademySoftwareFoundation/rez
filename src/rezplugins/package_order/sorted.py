@@ -2,6 +2,9 @@
 # Copyright Contributors to the Rez Project
 
 
+"""
+Orders packages by version (ascending/descending)
+"""
 from __future__ import annotations
 
 from typing import Any, TYPE_CHECKING
