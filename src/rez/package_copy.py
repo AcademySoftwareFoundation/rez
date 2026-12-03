@@ -384,7 +384,8 @@ def _copy_variant_payload(src_variant: Variant,
         subpath = os.path.dirname(subpath)
 
     # create the variant shortlink
-    if src_variant.parent.hashed_variants:
+    if src_variant.parent.hashed_variants and \
+            src_package.config.variant_shortlinks_dirname:
         try:
             # base _v dir
             base_shortlinks_path = os.path.join(

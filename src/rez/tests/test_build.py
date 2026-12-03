@@ -17,7 +17,7 @@ from rez.tests.util import TestBase, TempdirMixin, find_file_in_path, \
 from rez.utils.filesystem import real_path
 from rez.utils.platform_ import platform_
 from rez.shells import create_shell
-from rez.packages import get_developer_package
+from rez.packages import get_developer_package, get_latest_package
 from rez.rex import RexExecutor
 import shutil
 import os.path
@@ -301,6 +301,35 @@ class TestBuild(TestBase, TempdirMixin):
         self.assertIn("-3", error_msg)
         self.assertIn("5", error_msg)
         self.assertLess(error_msg.index("-3"), error_msg.index("5"))
+
+    @per_available_shell()
+    @install_dependent()
+    def test_build_hashed_variants_without_shortlinks(self, shell) -> None:
+        """Test installing hashed variants with variant shortlinks disabled."""
+        config.override("default_shell", shell)
+        self.inject_python_repo()
+
+        self._test_build_build_util()
+        self._test_build_floob()
+        self._test_build_foo()
+
+        config.override("variant_shortlinks_dirname", None)
+        install_path = os.path.join(self.root, "no_shortlinks_packages")
+
+        working_dir = os.path.join(self.src_root, "bah", "2.1")
+        builder = self._create_builder(working_dir)
+        builder.build(install_path=install_path, install=True, clean=True)
+
+        package_path = os.path.join(install_path, "bah", "2.1")
+        self.assertNotIn("_v", os.listdir(package_path))
+
+        package = get_latest_package("bah", paths=[install_path], error=True)
+        for variant in package.iter_variants():
+            self.assertEqual(
+                variant.root,
+                os.path.join(package_path, variant._non_shortlinked_subpath)
+            )
+            self.assertTrue(os.path.isdir(variant.root))
 
     def test_set_standard_vars_escaping(self) -> None:
         """Test that set_standard_vars properly escapes environment variables."""

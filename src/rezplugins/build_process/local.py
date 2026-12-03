@@ -191,7 +191,8 @@ class LocalBuildProcess(BuildProcessHelper):
                 os.makedirs(variant_install_path, exist_ok=True)
 
                 # if hashed variants are enabled, create the variant shortlink
-                if variant.parent.hashed_variants:
+                if variant.parent.hashed_variants and \
+                        variant.parent.config.variant_shortlinks_dirname:
                     try:
                         # create the dir containing all shortlinks
                         base_shortlinks_path = os.path.join(
