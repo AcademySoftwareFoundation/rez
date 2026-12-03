@@ -406,3 +406,29 @@ class TestCopyPackage(TestBase, TempdirMixin):
 
         # The single null-variant should have been copied without error
         self._assert_copied(result, 1, 0)
+
+    def test_11(self) -> None:
+        """Copy a hashed-variant package with variant shortlinks disabled."""
+        self._reset_dest_repository()
+        self.update_settings({"variant_shortlinks_dirname": None})
+
+        src_pkg = self._get_src_pkg("bah", "2.1")
+        src_variant = next(src_pkg.iter_variants())
+        self.assertEqual(
+            src_variant.root,
+            os.path.join(src_pkg.base, src_variant._non_shortlinked_subpath)
+        )
+
+        result = copy_package(
+            package=src_pkg,
+            dest_repository=self.dest_install_root
+        )
+        self._assert_copied(result, 2, 0)
+
+        dest_pkg = self._get_dest_pkg("bah", "2.1")
+        self.assertNotIn("_v", os.listdir(dest_pkg.base))
+        for dest_variant in dest_pkg.iter_variants():
+            self.assertEqual(
+                dest_variant.root,
+                os.path.join(dest_pkg.base, dest_variant._non_shortlinked_subpath)
+            )

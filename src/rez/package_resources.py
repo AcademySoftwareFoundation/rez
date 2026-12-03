@@ -504,6 +504,7 @@ class VariantResourceHelper(VariantResource, metaclass=_Metas):
 
             if (not ignore_shortlinks) and \
                     config.use_variant_shortlinks and \
+                    config.variant_shortlinks_dirname and \
                     self.base is not None:
 
                 # search for matching shortlink and use that
