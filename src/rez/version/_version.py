@@ -174,8 +174,10 @@ class _SubToken(_Comparable):
         if self.n is None:
             return (self.s < other.s) if other.n is None else True
         else:
-            return False if other.n is None \
-                else ((self.n, self.s) < (other.n, other.s))
+            return False if other.n is None else (
+                self.n < other.n
+                or (self.n == other.n and self.s < other.s)
+            )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, _SubToken):
