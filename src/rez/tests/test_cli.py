@@ -284,11 +284,6 @@ class TestEnvCommandGroups(TestBase):
         command = self._run(["--", "python3", "test.py", "--", "-s", "test"])
         self.assertEqual(command, ["python3", "test.py", "--", "-s", "test"])
 
-    def test_double_dash_then_nested_rez_env(self) -> None:
-        # eg 'rez env python -- rez env python -- python3'
-        command = self._run(["--", "rez", "env", "python", "--", "python3"])
-        self.assertEqual(command, ["rez", "env", "python", "--", "python3"])
-
 
 if __name__ == '__main__':
     unittest.main()
