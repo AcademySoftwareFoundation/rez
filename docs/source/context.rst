@@ -8,7 +8,7 @@ including:
 
 * The initial :ref:`package request <package-requests-concept>` list;
 * The *resolve* (the list of variants that were chosen);
-* A graph which shows the resolve visually. Rendering it to an image requires
+* A graph which shows the resolve visually.
   Graphviz (see :ref:`optional-dependencies`).
 
 The context does not store copies of the packages it resolved to; rather, it

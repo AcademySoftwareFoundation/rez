@@ -70,8 +70,6 @@ Graphviz
 Rendering a resolve graph to an image, for example with
 :option:`rez-context --graph`, requires a local `Graphviz <https://graphviz.org/>`_
 install with its ``dot`` executable (``dot.exe`` on Windows) on ``$PATH``.
-Graphviz is not bundled with rez and is not installed by ``install.py`` or pip.
-Without it, rendering a graph fails with an error saying that ``dot`` was not found.
 
 .. _verifying-release-artifacts:
 
