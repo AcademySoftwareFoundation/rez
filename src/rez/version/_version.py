@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 CallableT = TypeVar("CallableT", bound=Callable)
 
-re_token = re.compile(r"[a-zA-Z0-9_]+")
+_version_chars = frozenset(string.ascii_letters + string.digits + '_')
 
 
 class _Comparable(_Common):
@@ -257,22 +257,37 @@ class AlphanumericVersionToken(VersionToken):
 
     @classmethod
     def _parse(cls, s: str) -> list[_SubToken]:
-        subtokens = []
-        alphas = cls.numeric_regex.split(s)
-        numerics = cls.numeric_regex.findall(s)
-        b = True
+        if cls is not AlphanumericVersionToken:
+            subtokens = []
+            alphas = cls.numeric_regex.split(s)
+            numerics = cls.numeric_regex.findall(s)
+            parse_alpha = True
+            while alphas or numerics:
+                if parse_alpha:
+                    alpha = alphas[0]
+                    alphas = alphas[1:]
+                    if alpha:
+                        subtokens.append(_SubToken(alpha))
+                else:
+                    numeric = numerics[0]
+                    numerics = numerics[1:]
+                    subtokens.append(_SubToken(numeric))
+                parse_alpha = not parse_alpha
+            return subtokens
 
-        while alphas or numerics:
-            if b:
-                alpha = alphas[0]
-                alphas = alphas[1:]
-                if alpha:
-                    subtokens.append(_SubToken(alpha))
-            else:
-                numeric = numerics[0]
-                numerics = numerics[1:]
-                subtokens.append(_SubToken(numeric))
-            b = not b
+        if s.isdigit() or s.isalpha():
+            return [_SubToken(s)]
+
+        subtokens = []
+        start = 0
+        numeric = s[0].isdigit()
+        for i in range(1, len(s)):
+            is_numeric = s[i].isdigit()
+            if is_numeric != numeric:
+                subtokens.append(_SubToken(s[start:i]))
+                start = i
+                numeric = is_numeric
+        subtokens.append(_SubToken(s[start:]))
 
         return subtokens
 
@@ -324,22 +339,43 @@ class Version(_Comparable):
         self._hash: int | None = None
 
         if ver_str:
-            toks = re_token.findall(ver_str)
+            toks = []
+            seps = []
+            start = 0
+            invalid_syntax = False
+            for i, char in enumerate(ver_str):
+                if char not in _version_chars:
+                    if i == start:
+                        invalid_syntax = True
+                    else:
+                        toks.append(ver_str[start:i])
+                    seps.append(char)
+                    start = i + 1
+
+            if start < len(ver_str):
+                toks.append(ver_str[start:])
+            else:
+                invalid_syntax = True
+
             if not toks:
                 raise VersionError(ver_str)
-
-            seps = re_token.split(ver_str)
-            if seps[0] or seps[-1] or max(len(x) for x in seps) > 1:
+            if invalid_syntax:
                 raise VersionError("Invalid version syntax: '%s'" % ver_str)
 
-            for tok in toks:
-                try:
-                    self.tokens.append(make_token(tok))
-                except VersionError as e:
-                    raise VersionError("Invalid version '%s': %s"
-                                       % (ver_str, str(e)))
+            if make_token is AlphanumericVersionToken:
+                for tok in toks:
+                    token = AlphanumericVersionToken.__new__(AlphanumericVersionToken)
+                    token.subtokens = AlphanumericVersionToken._parse(tok)
+                    self.tokens.append(token)
+            else:
+                for tok in toks:
+                    try:
+                        self.tokens.append(make_token(tok))
+                    except VersionError as e:
+                        raise VersionError("Invalid version '%s': %s"
+                                           % (ver_str, str(e)))
 
-            self.seps = seps[1:-1]
+            self.seps = seps
 
     def copy(self) -> Version:
         """

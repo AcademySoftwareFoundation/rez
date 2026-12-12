@@ -8,6 +8,7 @@ unit tests for 'rez.version' module
 import copy
 import pickle
 import random
+import re
 import textwrap
 import unittest
 import weakref
@@ -142,6 +143,20 @@ class TestVersionSchema(unittest.TestCase):
         _lt("alpha3", "alpha4")
         _lt("alpha", "alpha3")
         _lt("gamma33", "33gamma")
+
+    def test_custom_alphanumeric_token_parser(self) -> None:
+        class DigitByDigitToken(AlphanumericVersionToken):
+            numeric_regex = re.compile(r"[0-9]")
+
+        version = Version("12", make_token=DigitByDigitToken)
+        self.assertEqual(
+            [(subtoken.s, subtoken.n) for subtoken in version[0].subtokens],
+            [("1", 1), ("2", 2)]
+        )
+        self.assertLess(
+            version,
+            Version("2", make_token=DigitByDigitToken)
+        )
 
     def test_slots_preserve_subclass_extensions(self) -> None:
         class CustomToken(AlphanumericVersionToken):
