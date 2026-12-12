@@ -1378,12 +1378,22 @@ class VersionRange(_Comparable):
 
     @classmethod
     def _intersection(cls, bounds1: list[_Bound], bounds2: list[_Bound]) -> list[_Bound]:
+        # Both lists are sorted and their bounds don't overlap, so walk them
+        # together, advancing past whichever bound ends first. This is linear
+        # rather than quadratic, which matters for ranges of many exact
+        # versions, such as the solver's '==1.0|==1.1|...' ranges.
         new_bounds = []
-        for bound1 in bounds1:
-            for bound2 in bounds2:
-                b = bound1.intersection(bound2)
-                if b:
-                    new_bounds.append(b)
+        i = j = 0
+        while i < len(bounds1) and j < len(bounds2):
+            bound1 = bounds1[i]
+            bound2 = bounds2[j]
+            b = bound1.intersection(bound2)
+            if b:
+                new_bounds.append(b)
+            if bound1.upper < bound2.upper:  # type: ignore[operator]
+                i += 1
+            else:
+                j += 1
         return new_bounds
 
     @classmethod
