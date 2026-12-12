@@ -5,15 +5,30 @@
 """
 unit tests for 'rez.version' module
 """
+import copy
+import pickle
 import random
 import textwrap
 import unittest
+import weakref
 
-from rez.version import Version, AlphanumericVersionToken, \
+from rez.version import Version, AlphanumericVersionToken, NumericToken, \
     VersionRange, reverse_sort_key
 from rez.version._version import _ReversedComparable
-from rez.version import Requirement, RequirementList
+from rez.version import Requirement, RequirementList, VersionedObject
 from rez.version import VersionError
+
+
+class _SlottedVersion(Version):
+    __slots__ = ("__metadata", "__dict__")
+
+    def __init__(self, value, metadata):
+        super(_SlottedVersion, self).__init__(value)
+        self.__metadata = metadata
+
+    @property
+    def metadata(self):
+        return self.__metadata
 
 
 def _print(txt='') -> None:
@@ -127,6 +142,87 @@ class TestVersionSchema(unittest.TestCase):
         _lt("alpha3", "alpha4")
         _lt("alpha", "alpha3")
         _lt("gamma33", "33gamma")
+
+    def test_slots_preserve_subclass_extensions(self) -> None:
+        class CustomToken(AlphanumericVersionToken):
+            pass
+
+        class CustomVersion(Version):
+            pass
+
+        class CustomVersionRange(VersionRange):
+            pass
+
+        class CustomRequirement(Requirement):
+            pass
+
+        class CustomVersionedObject(VersionedObject):
+            pass
+
+        token = CustomToken("1")
+        token.metadata = "custom"
+        version = CustomVersion("1.2", make_token=CustomToken)
+        version.metadata = "custom"
+        version_range = CustomVersionRange("1+<2")
+        version_range.metadata = "custom"
+        requirement = CustomRequirement("foo-1.2")
+        requirement.metadata = "custom"
+        versioned_object = CustomVersionedObject("foo-1.2")
+        versioned_object.metadata = "custom"
+
+        self.assertEqual(token.metadata, "custom")
+        self.assertIsInstance(version[0], CustomToken)
+        self.assertEqual(version.metadata, "custom")
+        self.assertEqual(version_range.metadata, "custom")
+        self.assertEqual(requirement.metadata, "custom")
+        self.assertEqual(versioned_object.metadata, "custom")
+        self.assertIs(weakref.ref(requirement)(), requirement)
+        iterator = version_range.iter_intersect_test([])
+        self.assertIs(weakref.ref(iterator)(), iterator)
+        self.assertIsInstance(str(iterator), str)
+        self.assertIsInstance(repr(iterator), str)
+        self.assertFalse(hasattr(Version("1.2"), "__dict__"))
+        self.assertFalse(hasattr(Requirement("foo-1.2"), "__dict__"))
+
+    def test_slots_preserve_pickle_compatibility(self) -> None:
+        objects = (
+            NumericToken("3"),
+            Version("1.2"),
+            VersionRange("1+<3"),
+            Requirement("~foo-1+<3"),
+            VersionedObject("foo-1.2"),
+        )
+        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+            for obj in objects:
+                self.assertEqual(
+                    pickle.loads(pickle.dumps(obj, protocol=protocol)), obj
+                )
+
+        legacy_numeric_token = (
+            b"ccopy_reg\n_reconstructor\np0\n(crez.version._version\n"
+            b"NumericToken\np1\nc__builtin__\nobject\np2\nNtp3\nRp4\n"
+            b"(dp5\nVn\np6\nI3\nsb."
+        )
+        self.assertEqual(pickle.loads(legacy_numeric_token), NumericToken("3"))
+
+        slotted_version = _SlottedVersion("1.2", "private")
+        slotted_version.dynamic_metadata = "dynamic"
+        for clone in (
+            copy.copy(slotted_version),
+            copy.deepcopy(slotted_version),
+            pickle.loads(pickle.dumps(slotted_version)),
+        ):
+            self.assertEqual(clone.metadata, "private")
+            self.assertEqual(clone.dynamic_metadata, "dynamic")
+
+        legacy_state = (
+            {"dynamic_metadata": "dynamic"},
+            {"_SlottedVersion__metadata": "private"}
+        )
+        restored = _SlottedVersion.__new__(_SlottedVersion)
+        restored.__setstate__(legacy_state)
+        self.assertEqual(restored.metadata, "private")
+        self.assertEqual(restored.dynamic_metadata, "dynamic")
 
     def test_version_comparisons(self) -> None:
         def _eq(a, b) -> None:

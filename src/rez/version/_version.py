@@ -22,6 +22,8 @@ re_token = re.compile(r"[a-zA-Z0-9_]+")
 
 
 class _Comparable(_Common):
+    __slots__ = ()
+
     def __gt__(self, other: _Comparable) -> bool:
         return not (self < other or self == other)
 
@@ -33,6 +35,8 @@ class _Comparable(_Common):
 
 
 class _ReversedComparable(_Common):
+    __slots__ = ("value",)
+
     def __init__(self, value: _Comparable) -> None:
         self.value = value
 
@@ -72,6 +76,8 @@ class VersionToken(_Comparable):
     Version tokens are only allowed to contain alphanumerics (any case) and
     underscores.
     """
+    __slots__ = ()
+
     def __init__(self, token: str) -> None:
         """
         Args:
@@ -117,6 +123,8 @@ class NumericToken(VersionToken):
 
     Version token supporting numbers only. Padding is ignored.
     """
+    __slots__ = ("n",)
+
     def __init__(self, token: str) -> None:
         if not token.isdigit():
             raise VersionError("Invalid version token: '%s'" % token)
@@ -154,6 +162,8 @@ class NumericToken(VersionToken):
 
 class _SubToken(_Comparable):
     """Used internally by AlphanumericVersionToken."""
+    __slots__ = ("s", "n")
+
     def __init__(self, s: str) -> None:
         self.s = s
         self.n = int(s) if s.isdigit() else None
@@ -201,6 +211,8 @@ class AlphanumericVersionToken(VersionToken):
     - ``alpha`` < ``alpha3``
     - ``gamma33`` < ``33gamma``
     """
+    __slots__ = ("subtokens",)
+
     numeric_regex = re.compile("[0-9]+")
     regex = re.compile(r"[a-zA-Z0-9_]+\Z")
 
@@ -294,6 +306,8 @@ class Version(_Comparable):
     The empty version ``''`` is the smallest possible version, and can be used to
     represent an unversioned resource.
     """
+    __slots__ = ("tokens", "seps", "_str", "_hash")
+
     inf = None
 
     def __init__(self, ver_str: str | None = '',
@@ -464,6 +478,8 @@ Version.inf.tokens = None
 
 
 class _LowerBound(_Comparable):
+    __slots__ = ("version", "inclusive")
+
     min = None
 
     def __init__(self, version: Version, inclusive: bool) -> None:
@@ -502,6 +518,8 @@ _LowerBound.min = _LowerBound(Version(), True)
 
 
 class _UpperBound(_Comparable):
+    __slots__ = ("version", "inclusive")
+
     inf = None
 
     def __init__(self, version: Version, inclusive: bool) -> None:
@@ -539,6 +557,8 @@ _UpperBound.inf = _UpperBound(Version.inf, True)
 
 
 class _Bound(_Comparable):
+    __slots__ = ("lower", "upper")
+
     any = None
 
     def __init__(self, lower: _LowerBound | None = None,
@@ -642,6 +662,11 @@ def _action(fn: CallableT) -> CallableT:
 
 
 class _VersionRangeParser(object):
+    __slots__ = (
+        "make_token", "_groups", "_input_string", "bounds",
+        "invalid_bound_error"
+    )
+
     debug = False  # set to True to enable parser debugging
 
     re_flags = (re.VERBOSE | re.DEBUG) if debug else re.VERBOSE
@@ -922,6 +947,8 @@ class VersionRange(_Comparable):
     valid version range syntax. For example, ``>`` is a valid range - read like
     ``>''``, it means ``any version greater than the empty version``.
     """
+    __slots__ = ("_str", "bounds")
+
     def __init__(self, range_str: str | None = '',
                  make_token: Callable[[str], VersionToken] = AlphanumericVersionToken,
                  invalid_bound_error: bool = True) -> None:
@@ -1463,7 +1490,14 @@ class VersionRange(_Comparable):
         return False
 
 
-class _ContainsVersionIterator(object):
+class _ContainsVersionIterator(_Common):
+    __slots__ = (
+        "mode", "range_", "index", "nbounds", "_constant", "fn", "it",
+        "keyfunc", "next_fn"
+    )
+    __str__ = object.__str__
+    __repr__ = object.__repr__
+
     MODE_INTERSECTING = 0
     MODE_NON_INTERSECTING = 2
     MODE_ALL = 3
