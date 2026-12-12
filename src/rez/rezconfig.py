@@ -902,7 +902,8 @@ browser = None
 # if you want to use a specific app.
 difftool = None
 
-# The default image format that dot-graphs are rendered to.
+# The default image format that dot-graphs are rendered to. Rendering requires the
+# ``dot`` executable from `Graphviz <https://graphviz.org/>`_ to be on ``$PATH``.
 dot_image_format = "png"
 
 # If true, tools such as :ref:`rez-env` will update the prompt when moving into a new
