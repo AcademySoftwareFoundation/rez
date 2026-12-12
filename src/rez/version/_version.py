@@ -20,6 +20,12 @@ CallableT = TypeVar("CallableT", bound=Callable)
 
 _version_chars = frozenset(string.ascii_letters + string.digits + '_')
 
+# shared AlphanumericVersionToken objects, by token string (see Version), and
+# shared range bound versions, by version string (see _VersionRangeParser)
+_alphanumeric_tokens: dict[str, AlphanumericVersionToken] = {}
+_range_versions: dict[str, Version] = {}
+_MAX_CACHED_TOKENS = 100000
+
 
 class _Comparable(_Common):
     __slots__ = ()
@@ -365,9 +371,16 @@ class Version(_Comparable):
                 raise VersionError("Invalid version syntax: '%s'" % ver_str)
 
             if make_token is AlphanumericVersionToken:
+                # tokens are immutable (copy() and trim() already share them),
+                # so versions share one token object per distinct token string
+                cache = _alphanumeric_tokens
                 for tok in toks:
-                    token = AlphanumericVersionToken.__new__(AlphanumericVersionToken)
-                    token.subtokens = AlphanumericVersionToken._parse(tok)
+                    token = cache.get(tok)
+                    if token is None:
+                        token = AlphanumericVersionToken.__new__(AlphanumericVersionToken)
+                        token.subtokens = AlphanumericVersionToken._parse(tok)
+                        if len(cache) < _MAX_CACHED_TOKENS:
+                            cache[tok] = token
                     self.tokens.append(token)
             else:
                 for tok in toks:
@@ -859,7 +872,16 @@ class _VersionRangeParser(object):
         return (token == "<")
 
     def _create_version_from_token(self, token: str | None) -> Version:
-        return Version(token, self.make_token)
+        if self.make_token is not AlphanumericVersionToken or not token:
+            return Version(token, self.make_token)
+
+        # versions are immutable, so ranges share one object per version string
+        version = _range_versions.get(token)
+        if version is None:
+            version = Version(token)
+            if len(_range_versions) < _MAX_CACHED_TOKENS:
+                _range_versions[token] = version
+        return version
 
     @_action
     def _act_version(self) -> None:
