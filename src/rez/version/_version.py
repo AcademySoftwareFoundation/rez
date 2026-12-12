@@ -689,8 +689,9 @@ def _action(fn: CallableT) -> CallableT:
         if self.debug:
             label = fn.__name__.replace("_act_", "")
             print("%-21s: %s" % (label, self._input_string))
-            for key, value in self._groups.items():
-                print("    %-17s= %s" % (key, value))
+            groups = self._groups.groupdict()
+            for key in self.regex.groupindex:
+                print("    %-17s= %s" % (key, groups.get(key)))
             print("    %-17s= %s" % ("bounds", self.bounds))
         return result
 
@@ -724,6 +725,20 @@ class _VersionRangeParser(object):
     #
     version_group = r"([0-9a-zA-Z_]+(?:[.-][0-9a-zA-Z_]+)*)"
 
+    range_asc_group = (
+        "(?P<range_asc>"
+        "    (?P<range_lower_asc>"
+        "       (?P<range_lower_asc_prefix>>|>=)?"  # Lower bound is exclusive?
+        "       (?P<range_lower_asc_version>{version_group})?"
+        r"       (?(range_lower_asc_prefix)|\+)?"  # + only if lower bound is not exclusive
+        "   )(?P<range_upper_asc>"
+        "       (?(range_lower_asc_version),?|)"  # , only if lower bound is found
+        "       (?P<range_upper_asc_prefix><(?={version_group})|<=)"  # <= only if followed by a version group
+        "       (?P<range_upper_asc_version>{version_group})?"
+        "   )"
+        ")"
+    ).format(version_group=version_group)
+
     version_range_regex = (
         # Match a version number (e.g. 1.0.0)
         r"   ^(?P<version>{version_group})$"
@@ -755,17 +770,7 @@ class _VersionRangeParser(object):
         "    )$"
         "|"
         # Or match a range in ascending order (e.g. 1.0.0+<2.0.0)
-        "    ^(?P<range_asc>"
-        "        (?P<range_lower_asc>"
-        "           (?P<range_lower_asc_prefix>>|>=)?"  # Lower bound is exclusive?
-        "           (?P<range_lower_asc_version>{version_group})?"
-        r"           (?(range_lower_asc_prefix)|\+)?"  # + only if lower bound is not exclusive
-        "       )(?P<range_upper_asc>"
-        "           (?(range_lower_asc_version),?|)"  # , only if lower bound is found
-        "           (?P<range_upper_asc_prefix><(?={version_group})|<=)"  # <= only if followed by a version group
-        "           (?P<range_upper_asc_version>{version_group})?"
-        "       )"
-        "    )$"
+        "    ^{range_asc_group}$"
         "|"
         # Or match a range in descending order (e.g. <=2.0.0,1.0.0+)
         "    ^(?P<range_desc>"
@@ -781,15 +786,16 @@ class _VersionRangeParser(object):
         "           (?P<range_lower_desc_version>{version_group})?"
         "       )"
         "    )$"
-    ).format(version_group=version_group)
+    ).format(version_group=version_group, range_asc_group=range_asc_group)
 
     regex = re.compile(version_range_regex, re_flags)
+    range_asc_regex = re.compile(range_asc_group, re.VERBOSE)
 
     def __init__(self, input_string: str,
                  make_token: Callable[[str], VersionToken],
                  invalid_bound_error: bool = True) -> None:
         self.make_token = make_token
-        self._groups: dict[str, Any | None] = {}
+        self._groups: Any = None
         self._input_string = input_string
         self.bounds = []
         self.invalid_bound_error = invalid_bound_error
@@ -807,7 +813,11 @@ class _VersionRangeParser(object):
                 self.bounds = []
                 continue
 
-            match = re.search(self.regex, part)
+            match = None
+            if '<' in part and part[0] != '<':
+                match = self.range_asc_regex.fullmatch(part)
+            if match is None:
+                match = self.regex.search(part)
             if not match:
                 raise ParseException("Syntax error in version range '%s'" % part)
 
@@ -815,29 +825,29 @@ class _VersionRangeParser(object):
                 # we're already the 'any' range regardless, so avoid more work
                 continue
 
-            self._groups = match.groupdict()
+            self._groups = match
 
             # Note: the following is ordered by approx likelihood of use
 
-            if self._groups['range_asc']:
+            if match.lastgroup == 'range_asc':
                 self._act_lower_and_upper_bound_asc()
 
-            elif self._groups['version']:
+            elif match.lastgroup == 'version':
                 self._act_version()
 
-            elif self._groups['lower_bound']:
+            elif match.lastgroup == 'lower_bound':
                 self._act_lower_bound()
 
-            elif self._groups['exact_version']:
+            elif match.lastgroup == 'exact_version':
                 self._act_exact_version()
 
-            elif self._groups['range_desc']:
+            elif match.lastgroup == 'range_desc':
                 self._act_lower_and_upper_bound_desc()
 
-            elif self._groups['inclusive_bound']:
+            elif match.lastgroup == 'inclusive_bound':
                 self._act_bound()
 
-            elif self._groups['upper_bound']:
+            elif match.lastgroup == 'upper_bound' and match['upper_bound']:
                 self._act_upper_bound()
 
     def _is_lower_bound_exclusive(self, token: str | None) -> bool:
@@ -847,7 +857,7 @@ class _VersionRangeParser(object):
         return (token == "<")
 
     def _create_version_from_token(self, token: str | None) -> Version:
-        return Version(token, make_token=self.make_token)
+        return Version(token, self.make_token)
 
     @_action
     def _act_version(self) -> None:
@@ -855,7 +865,8 @@ class _VersionRangeParser(object):
         lower_bound = _LowerBound(version, True)
         upper_bound = _UpperBound(version.next(), False) if version else None
 
-        self.bounds.append(_Bound(lower_bound, upper_bound))
+        validate_bound = self.make_token is not AlphanumericVersionToken
+        self.bounds.append(_Bound(lower_bound, upper_bound, invalid_bound_error=validate_bound))
 
     @_action
     def _act_exact_version(self) -> None:
@@ -863,7 +874,7 @@ class _VersionRangeParser(object):
         lower_bound = _LowerBound(version, True)
         upper_bound = _UpperBound(version, True)
 
-        self.bounds.append(_Bound(lower_bound, upper_bound))
+        self.bounds.append(_Bound(lower_bound, upper_bound, invalid_bound_error=False))
 
     @_action
     def _act_bound(self) -> None:
@@ -881,7 +892,7 @@ class _VersionRangeParser(object):
         exclusive = self._is_lower_bound_exclusive(self._groups['lower_bound_prefix'])
         lower_bound = _LowerBound(version, not exclusive)
 
-        self.bounds.append(_Bound(lower_bound, None))
+        self.bounds.append(_Bound(lower_bound, None, invalid_bound_error=False))
 
     @_action
     def _act_upper_bound(self) -> None:
@@ -889,7 +900,7 @@ class _VersionRangeParser(object):
         exclusive = self._is_upper_bound_exclusive(self._groups['upper_bound_prefix'])
         upper_bound = _UpperBound(version, not exclusive)
 
-        self.bounds.append(_Bound(None, upper_bound))
+        self.bounds.append(_Bound(None, upper_bound, invalid_bound_error=False))
 
     @_action
     def _act_lower_and_upper_bound_asc(self) -> None:
@@ -1000,6 +1011,9 @@ class VersionRange(_Comparable):
         self._str: str | None = None
         self.bounds = []  # note: kept in ascending order
         if range_str is None:
+            return
+        if not range_str:
+            self.bounds.append(_Bound.any)
             return
 
         try:

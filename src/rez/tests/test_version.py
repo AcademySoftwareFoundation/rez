@@ -413,6 +413,7 @@ class TestVersionSchema(unittest.TestCase):
         self.assertTrue(~VersionRange() is None)
 
         # odd (but valid) cases
+        _eq("\n", "")
         _eq(">", ">")       # greater than the empty version
         _eq("+", "")        # greater or equal to empty version (is all vers)
         _eq(">=", "")       # equivalent to above
@@ -429,6 +430,17 @@ class TestVersionSchema(unittest.TestCase):
 
         for s in invalid_range:
             self.assertRaises(VersionError, VersionRange, s)
+
+        for invalid_bound_error in (True, False):
+            with self.assertRaisesRegex(
+                VersionError,
+                "Invalid version range '2': Invalid bound"
+            ):
+                VersionRange(
+                    "2",
+                    make_token=NumericToken,
+                    invalid_bound_error=invalid_bound_error
+                )
 
         invalid_syntax = [
             "<",            # less than the empty version
@@ -449,6 +461,8 @@ class TestVersionSchema(unittest.TestCase):
 
         # test simple logic
         self.assertTrue(VersionRange("").is_any())
+        self.assertEqual(str(Requirement("foo-\n")), "foo")
+        self.assertIsNone(Requirement("~foo-\n").range)
         self.assertTrue(VersionRange("2+<4").bounded())
         self.assertTrue(VersionRange("2+").lower_bounded())
         self.assertTrue(not VersionRange("2+").upper_bounded())

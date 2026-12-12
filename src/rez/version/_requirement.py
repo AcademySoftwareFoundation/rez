@@ -158,10 +158,11 @@ class Requirement(_Common):
         if s is None:
             return
 
-        self.conflict_ = s.startswith('!')
+        prefix = s[:1]
+        self.conflict_ = prefix == '!'
         if self.conflict_:
             s = s[1:]
-        elif s.startswith('~'):
+        elif prefix == '~':
             s = s[1:]
             self.negate_ = True
             self.conflict_ = True
