@@ -78,8 +78,8 @@ class PackageRequest(Requirement):
     def __init__(self, s: str) -> None:
         super(PackageRequest, self).__init__(s)
 
-        # detect ephemeral package
-        if s.startswith('.'):
+        # detect ephemeral package, including weak and conflict requests (eg '!.foo')
+        if self.name.startswith('.'):
             self.ephemeral = True
             is_valid_package_name(self.name[1:], True)
         else:

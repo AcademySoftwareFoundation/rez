@@ -48,6 +48,15 @@ class TestContext(TestBase, TempdirMixin):
         r = ResolvedContext(["hello_world"])
         r.print_info()
 
+    def test_weak_and_conflict_ephemerals(self) -> None:
+        """Test weak and conflict requests of ephemerals."""
+        r = ResolvedContext(["hello_world", ".foo-1", "~.foo-1+", "!.bah"])
+        self.assertTrue(r.success)
+        self.assertEqual([str(x) for x in r.resolved_ephemerals], [".foo-1"])
+
+        r = ResolvedContext([".bah-1", "!.bah"])
+        self.assertFalse(r.success)
+
     def test_apply(self) -> None:
         """Test apply() function."""
         # Isolate our changes to os.environ and sys.path and return to the
