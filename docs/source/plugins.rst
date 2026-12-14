@@ -31,11 +31,42 @@ Existing plugin types
    ``release_hook``       :class:`rez.release_hook.ReleaseHook`                       Yes
    ``release_vcs``        :class:`rez.release_vcs.ReleaseVCS`                         Yes
    ``shell``              :class:`rez.shells.Shell`                                   No
+   ``solver`` [4]_        :class:`rez.solver.SolverPlugin`                            No
    ====================== =========================================================== ==================
 
 .. [1] Top level settings: The concept of top level settings is documented in :ref:`default-settings`.
 .. [2] build_process: You have to choose between one of the two classes.
 .. [3] package_repository: All 4 classes have to be implemented.
+.. [4] The :ref:`solver plugin type <solver-plugins>` is experimental.
+
+.. _solver-plugins:
+
+Solver plugins
+==============
+
+.. admonition:: Experimental
+   :class: caution
+
+   The ``solver`` plugin type is experimental. Its API may change between
+   releases.
+
+Rez uses the ``original`` solver by default. Set ``solver`` or
+``REZ_SOLVER`` to the name of an installed solver. An unknown name
+raises an error rather than silently selecting another solver.
+
+Register a subclass of :class:`rez.solver.SolverPlugin` under ``rezplugins.solver``
+or through the ``rez.plugins.solver`` entry point group. Each uncached resolve
+creates a new instance. In ``solve()``, check ``self.request_list.conflict``
+before searching the merged request. For concrete package requirements, call
+``self.package_cache.iter_candidates(name, range_)`` to iterate filtered variants
+in preference order. Each variant exposes its dependencies via ``requires_list``.
+
+Pass the selected variants and non-conflict ephemerals to ``self.finalise()``.
+It returns family names in dependency order or a :class:`rez.solver.Cycle`.
+Report cycles as failures. Implement ``get_graph()`` for all outcomes, including
+aborts. Increment ``cache_version`` when an algorithm change can alter the
+result. Rez already separates cached results by plugin name, settings under
+``plugins.solver.<name>`` and variant selection mode.
 
 .. _configuring-plugins:
 

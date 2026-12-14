@@ -398,6 +398,11 @@ prune_failed_graph = True
 
 # Name of the solver plugin used for dependency resolution. The default,
 # ``original``, is Rez's stable, production-tested solver.
+#
+# .. admonition:: Experimental
+#    :class: caution
+#
+#    The :ref:`solver plugin API <solver-plugins>` may change between releases.
 solver = "original"
 
 # Variant select mode. This determines which variants in a package are preferred
