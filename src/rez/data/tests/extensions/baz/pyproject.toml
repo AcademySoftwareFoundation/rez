@@ -8,3 +8,6 @@ version = "0.1.0"
 
 [project.entry-points."rez.plugins"]
 baz_cmd = "baz"
+
+[project.entry-points."rez.plugins.solver"]
+baz = "baz.solver"

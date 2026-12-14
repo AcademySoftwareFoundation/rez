@@ -533,6 +533,7 @@ config_schema = Schema({
     "read_package_cache":                           Bool,
     "write_package_cache":                          Bool,
     "env_var_separators":                           Dict,
+    "solver":                                       Str,
     "variant_select_mode":                          VariantSelectMode_,
     "package_filter":                               OptionalDictOrDictList,
     "package_orderers":                             OptionalDictOrDictList,

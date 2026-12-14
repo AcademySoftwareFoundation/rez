@@ -8,8 +8,13 @@ test rezplugins manager behaviors
 from rez.tests.util import TestBase, TempdirMixin, restore_sys_path
 from rez.plugin_managers import plugin_manager, uncache_rezplugins_module_paths
 from rez.package_repository import package_repository_manager
+from rez.exceptions import RezPluginError
+from rez.resolver import Resolver, ResolverStatus
+from rez.solver import Solver
+from rez.version import Requirement
 import sys
 import unittest
+from unittest.mock import patch
 
 
 class TestPluginManagers(TestBase, TempdirMixin):
@@ -74,6 +79,54 @@ class TestPluginManagers(TestBase, TempdirMixin):
             sys.path.append(self.data_path("extensions", "baz"))
             baz_cls = plugin_manager.get_plugin_class("command", "baz_cmd")
             self.assertEqual(baz_cls.name(), "baz_cmd")
+
+    def test_solver_plugin(self) -> None:
+        paths = [self.data_path("solver", "packages")]
+        requests = [Requirement("python-2.6")]
+        with restore_sys_path():
+            sys.path.append(self.data_path("extensions", "baz"))
+            default = Resolver(None, requests, paths)
+            self.assertEqual(default.solver_name, "original")
+            self.assertIs(default.solver_class, Solver)
+            default.solve()
+            self.assertEqual(str(default.resolved_packages[0].version), "2.6.8")
+
+            self.update_settings({"solver": "baz"})
+            external = Resolver(None, requests, paths)
+            with patch.object(Solver, "solve", side_effect=AssertionError):
+                external.solve()
+            self.assertEqual(str(external.resolved_packages[0].version), "2.6.0")
+            self.assertEqual(external.graph.nodes(), ["python"])
+
+            failed = Resolver(None, [Requirement("python-99")], paths)
+            failed.solve()
+            self.assertEqual(failed.status, ResolverStatus.failed)
+            self.assertEqual(failed.failure_description, "No matching candidate")
+
+            self.update_settings({"solver": "missing"})
+            with self.assertRaisesRegex(RezPluginError, "missing"):
+                Resolver(None, requests, paths)
+
+    def test_solver_cache_identity(self) -> None:
+        def keys():
+            resolver = Resolver(None, [Requirement("python")], [], timestamp=123)
+            return resolver._memcache_key(), resolver._memcache_key(timestamped=True)
+
+        with restore_sys_path():
+            sys.path.append(self.data_path("extensions", "baz"))
+            default = keys()
+            self.update_settings({"solver": "baz"})
+            external = keys()
+            self.assertEqual(external, keys())
+            plugin = plugin_manager.get_plugin_class("solver", "baz")
+            with patch.object(plugin, "cache_version", plugin.cache_version + 1):
+                upgraded = keys()
+            self.update_settings({"solver": "baz", "plugins": {
+                "solver": {"baz": {"message": "changed"}}}})
+            configured = keys()
+            self.update_settings({"variant_select_mode": "intersection_priority"})
+            reordered = keys()
+            self.assertEqual(len(set(default + external + upgraded + configured + reordered)), 10)
 
     def test_plugin_override_1(self) -> None:
         """Test plugin from plugin_path can override the default"""

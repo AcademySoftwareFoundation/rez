@@ -396,6 +396,10 @@ platform_map = {}
 # failure.
 prune_failed_graph = True
 
+# Name of the solver plugin used for dependency resolution. The default,
+# ``original``, is Rez's stable, production-tested solver.
+solver = "original"
+
 # Variant select mode. This determines which variants in a package are preferred
 # during a solve. Valid options are:
 #

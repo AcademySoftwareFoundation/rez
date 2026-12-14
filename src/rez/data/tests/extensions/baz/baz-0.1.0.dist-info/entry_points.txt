@@ -1,2 +1,5 @@
 [rez.plugins.command]
 baz_cmd = baz
+
+[rez.plugins.solver]
+baz = baz.solver
