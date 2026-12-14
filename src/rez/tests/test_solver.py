@@ -6,7 +6,9 @@
 test dependency resolving algorithm
 """
 import rez.exceptions
-from rez.version import Requirement
+from rez.version import Requirement, VersionRange
+from rez.package_filter import PackageFilterList, RangeRule
+from rez.package_order import PackageOrderList, SortedOrder
 from rez.solver import Solver, Cycle, SolverStatus
 from rez.config import config
 import unittest
@@ -25,6 +27,25 @@ class TestSolver(TestBase):
         cls.settings = dict(
             packages_path=cls.packages_path,
             package_filter=None)
+
+    def test_candidate_provider(self):
+        loaded = []
+        filters = PackageFilterList()
+        filters.add_exclusion(RangeRule(Requirement("python-2.6.0")))
+        solver = Solver([], self.packages_path, package_filter=filters,
+                        package_orderers=PackageOrderList([SortedOrder(descending=False)]),
+                        package_load_callback=lambda pkg: loaded.append(str(pkg.version)))
+        candidates = solver.package_cache.iter_candidates
+        versions = candidates("python", VersionRange("2.5+"))
+        self.assertEqual(loaded, [])
+        first = next(versions)
+        self.assertEqual(loaded, ["2.5.2"])
+        self.assertIs(next(candidates("python", VersionRange("2.5"))), first)
+        self.assertEqual([str(x.version) for x in versions], ["2.6.8", "2.7.0"])
+        self.assertEqual(loaded, ["2.5.2", "2.6.8", "2.7.0"])
+        self.assertEqual(list(candidates("python", VersionRange("3"))), [])
+        with self.assertRaises(rez.exceptions.PackageFamilyNotFoundError):
+            next(candidates("absent", VersionRange()))
 
     def _create_solvers(self, reqs):
         s1 = Solver(reqs,
