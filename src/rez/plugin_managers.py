@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from rez.build_system import BuildSystem
     from rez.package_repository import PackageRepository
     from rez.command import Command
+    from rez.solver import SolverPlugin
 
 
 T = TypeVar("T")
@@ -446,6 +447,10 @@ class RezPluginManager(object):
         pass
 
     @overload
+    def get_plugin_class(self, plugin_type: Literal["solver"], plugin_name: str) -> type[SolverPlugin]:
+        pass
+
+    @overload
     def get_plugin_class(self, plugin_type: Literal["command"], plugin_name: str) -> type[Command]:
         pass
 
@@ -540,6 +545,11 @@ class BuildProcessPluginType(RezPluginType):
     type_name = "build_process"
 
 
+class SolverPluginType(RezPluginType):
+    """Dependency solvers used by the resolver."""
+    type_name = "solver"
+
+
 class CommandPluginType(RezPluginType):
     """Support for different custom Rez applications/subcommands.
     """
@@ -556,3 +566,4 @@ plugin_manager.register_plugin_type(BuildSystemPluginType)
 plugin_manager.register_plugin_type(PackageRepositoryPluginType)
 plugin_manager.register_plugin_type(BuildProcessPluginType)
 plugin_manager.register_plugin_type(CommandPluginType)
+plugin_manager.register_plugin_type(SolverPluginType)
