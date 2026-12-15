@@ -25,12 +25,11 @@ from rez.exceptions import PackageNotFoundError, ResolveError, \
     PackageFamilyNotFoundError, RezSystemError
 from rez.version import Version, VersionRange
 from rez.version import VersionedObject, Requirement, RequirementList
-from rez.utils.typing import SupportsLessThan, SupportsWrite
-from abc import ABC, abstractmethod
+from rez.utils.typing import SupportsLessThan, SupportsStr, SupportsWrite
 from contextlib import contextmanager
 from enum import Enum
 from itertools import product, chain
-from typing import cast, Any, Callable, Generator, Iterable, Iterator, TypeVar, TYPE_CHECKING
+from typing import cast, Any, Callable, Generator, Iterator, TypeVar, TYPE_CHECKING
 import copy
 import time
 import sys
@@ -155,7 +154,7 @@ class SolverState(object):
     """Represent the current state of the solver instance for use with a
     callback.
     """
-    def __init__(self, num_solves: int, num_fails: int, phase: object) -> None:
+    def __init__(self, num_solves: int, num_fails: int, phase: SupportsStr) -> None:
         self.num_solves = num_solves
         self.num_fails = num_fails
         self.phase = phase
@@ -383,7 +382,7 @@ class _PackageEntry(object):
 
     Holds some extra state data, such as whether the variants are sorted.
     """
-    def __init__(self, package: Package, variants: list[PackageVariant], solver: SolverPlugin) -> None:
+    def __init__(self, package: Package, variants: list[PackageVariant], solver: Solver) -> None:
         self.package = package
         self.variants = variants
         self.solver = solver
@@ -474,7 +473,7 @@ class _PackageEntry(object):
 class _PackageVariantList(_Common):
     """A list of package variants, loaded lazily.
     """
-    def __init__(self, package_name: str, solver: SolverPlugin) -> None:
+    def __init__(self, package_name: str, solver: Solver) -> None:
         self.package_name = package_name
         self.solver = solver
 
@@ -494,20 +493,30 @@ class _PackageVariantList(_Common):
                 "package family not found: %s (searched: %s)"
                 % (package_name, "; ".join(self.solver.package_paths)))
 
-    def iter_intersection(self, range_: VersionRange, ordered: bool) -> Iterator[_PackageEntry]:
-        """Expand matching versions only as the search reaches them."""
-        entries: Iterable[list[Any]] = (
-            entry for entry in self.entries
-            if entry[1] is not None and entry[0].version in range_
-        )
-        if ordered:
-            key = self.solver.package_cache._version_key(self.package_name)
-            entries = sorted(entries, key=lambda entry: key(entry[0].version), reverse=True)
+    def get_intersection(self, range_: VersionRange) -> list[_PackageEntry] | None:
+        """Get a list of variants that intersect with the given range.
 
-        for entry in entries:
+        Args:
+            range_ (`VersionRange`): Package version range.
+
+        Returns:
+            List of `_PackageEntry` objects.
+        """
+        result = []
+
+        for entry in self.entries:
             package, value = entry
+
+            if value is None:
+                continue  # package was blocked by package filters
+
+            if package.version not in range_:
+                continue
+
             if isinstance(value, list):
-                yield _PackageEntry(package, value, self.solver)
+                variants = value
+                entry_ = _PackageEntry(package, variants, self.solver)
+                result.append(entry_)
                 continue
 
             # apply package filter
@@ -530,7 +539,10 @@ class _PackageVariantList(_Common):
                 variants_.append(variant)
 
             entry[1] = variants_
-            yield _PackageEntry(package, variants_, self.solver)
+            entry_ = _PackageEntry(package, variants_, self.solver)
+            result.append(entry_)
+
+        return result or None
 
     def dump(self) -> None:
         print(self.package_name)
@@ -569,7 +581,7 @@ class _PackageVariantSlice(_Common):
         """
         Args:
             entries (list of `_PackageEntry`): result of
-                _PackageVariantList.iter_intersection().
+                _PackageVariantList.get_intersection().
         """
         self.solver = solver
         self.package_name = package_name
@@ -841,12 +853,21 @@ class _PackageVariantSlice(_Common):
         The order is typically descending, but package order functions can
         change this.
         """
+        from rez.package_order import get_orderer
+
         if self.sorted:
             return
 
-        key = self.solver.package_cache._version_key(self.package_name)
-        self.entries = sorted(self.entries, key=lambda entry: key(entry.version), reverse=True)
+        orderer = get_orderer(self.package_name, orderers=self.solver.package_orderers or {})
+
+        def sort_key(entry: _PackageEntry) -> SupportsLessThan:
+            return orderer.sort_key(entry.package.name, entry.version)
+
+        self.entries = sorted(self.entries, key=sort_key, reverse=True)
         self.sorted = True
+
+        if self.pr:
+            self.pr("sorted: %s packages: %s", self.package_name, repr(orderer))
 
     def dump(self) -> None:
         print(self.package_name)
@@ -917,40 +938,34 @@ class _PackageVariantSlice(_Common):
 
 
 class PackageVariantCache(object):
-    """Per-solve provider of filtered, ordered candidates and lazy requirements."""
-
-    def __init__(self, solver: SolverPlugin) -> None:
+    def __init__(self, solver: Solver) -> None:
         self.solver = solver
         self.variant_lists: dict[str, _PackageVariantList] = {}  # {package-name: _PackageVariantList}
 
-    def iter_candidates(self, package_name: str, range_: VersionRange) -> Iterator[PackageVariant]:
-        """Yield matching variants in preference order, best first.
+    def get_variant_slice(self, package_name: str, range_: VersionRange) -> _PackageVariantSlice | None:
+        """Get a list of variants from the cache.
 
-        Only request concrete families here, not ephemerals or conflicts.
-        A missing family raises PackageFamilyNotFoundError; an empty range
-        intersection yields no candidates. Read dependencies via requires_list.
+        Args:
+            package_name (str): Name of package.
+            range_ (`VersionRange`): Package version range.
+
+        Returns:
+            `_PackageVariantSlice` object.
         """
-        for entry in self._iter_entries(package_name, range_, ordered=True):
-            if len(entry) > 1:
-                entry.sort()
-            yield from entry.variants
-
-    def _version_key(self, package_name: str) -> Callable[[Version], SupportsLessThan]:
-        from rez.package_order import get_orderer
-
-        orderer = get_orderer(package_name, orderers=self.solver.package_orderers or {})
-        if self.solver.pr:
-            self.solver.pr("sorted: %s packages: %s", package_name, repr(orderer))
-        return lambda version: orderer.sort_key(package_name, version)
-
-    def _iter_entries(self, package_name: str, range_: VersionRange, ordered: bool) -> Iterator[_PackageEntry]:
         variant_list = self.variant_lists.get(package_name)
 
         if variant_list is None:
             variant_list = _PackageVariantList(package_name, self.solver)
             self.variant_lists[package_name] = variant_list
 
-        return variant_list.iter_intersection(range_, ordered)
+        entries = variant_list.get_intersection(range_)
+        if not entries:
+            return None
+
+        slice_ = _PackageVariantSlice(package_name,
+                                      entries=entries,
+                                      solver=self.solver)
+        return slice_
 
 
 class _PackageScope(_Common):
@@ -1482,16 +1497,38 @@ class _ResolvePhase(_Common):
             phase marked as cyclic.
         """
         assert self._is_solved()
+        g = self._get_minimal_graph()
         scopes = dict((x.package_name, x) for x in self.scopes
                       if not x.is_conflict)
-        order = self.solver.finalise(self._get_solved_variants(), self._get_solved_ephemerals())
-        phase = copy.copy(self)
-        if isinstance(order, Cycle):
+
+        # check for cyclic dependencies
+        fam_cycle = find_cycle(g)
+        if fam_cycle:
+            cycle = []
+            for fam in fam_cycle:
+                scope = scopes[fam]
+                variant = scope._get_solved_variant()
+                stmt = VersionedObject.construct(fam, variant.version)
+                cycle.append(stmt)
+
+            phase = copy.copy(self)
             phase.scopes = scopes.values()
-            phase.failure_reason = order
+            phase.failure_reason = Cycle(cycle)
             phase.status = SolverStatus.cyclic
-        else:
-            phase.scopes = [scopes[name] for name in order]
+            return phase
+
+        # reorder wrt dependencies, keeping original request order where possible
+        fams = [x.name for x in self.solver.request_list]
+        ordered_fams = _get_dependency_order(g, fams)
+
+        scopes_ = []
+        for fam in ordered_fams:
+            scope = scopes[fam]
+            if not scope.is_conflict:
+                scopes_.append(scope)
+
+        phase = copy.copy(self)
+        phase.scopes = scopes_
         return phase
 
     def split(self) -> tuple[_ResolvePhase, _ResolvePhase]:
@@ -1803,6 +1840,33 @@ class _ResolvePhase(_Common):
 
         return g
 
+    def _get_minimal_graph(self) -> digraph | None:
+        if not self._is_solved():
+            return None
+
+        nodes = set()
+        edges = set()
+        scopes = dict((x.package_name, x) for x in self.scopes)
+
+        for scope in scopes.values():
+            if scope.is_conflict:
+                continue
+
+            nodes.add(scope.package_name)
+
+            variant = scope._get_solved_variant()
+            if variant:
+                for req in variant.requires_list.requirements:
+                    if not req.conflict:
+                        edges.add((scope.package_name, req.name))
+
+        g = digraph()
+        g.add_nodes(nodes)
+        for e in edges:
+            g.add_edge(e)
+
+        return g
+
     def _is_solved(self) -> bool:
         for scope in self.scopes:
             if not scope._is_solved():
@@ -1831,7 +1895,7 @@ class _ResolvePhase(_Common):
         return ' '.join(str(x) for x in self.scopes)
 
 
-class SolverPlugin(ABC):
+class SolverPlugin:
     """One instance per uncached resolve. Plugins implement search, not caching.
 
     .. admonition:: Experimental plugin API
@@ -1840,8 +1904,7 @@ class SolverPlugin(ABC):
        The solver plugin API may change between releases. Rez's built-in
        ``original`` solver is stable and production-tested.
 
-    Use request_list for the merged request and package_cache.iter_candidates
-    for concrete families. On return from solve(), expose solved results in
+    Use request_list for the merged request. On return from solve(), expose solved results in
     dependency order, a failed status with a description, or unsolved with an
     abort_reason. Bump cache_version when selection semantics change.
     """
@@ -1876,48 +1939,33 @@ class SolverPlugin(ABC):
         self.pr = _Printer(verbosity, buf=buf, suppress_passive=suppress_passive)
         self.print_stats = print_stats
         self.buf = buf
-        self.package_cache = PackageVariantCache(self)
 
-    @abstractmethod
     def solve(self) -> None:
         """Run the search, honouring the callback when supplied."""
+        raise NotImplementedError
 
     @property
-    @abstractmethod
     def status(self) -> SolverStatus:
         """Return solved, failed or unsolved (aborted) after solve()."""
+        raise NotImplementedError
 
     @property
-    @abstractmethod
     def resolved_packages(self) -> list[PackageVariant] | None:
         """Selected variants, dependencies first."""
+        raise NotImplementedError
 
     @property
-    @abstractmethod
     def resolved_ephemerals(self) -> list[Requirement] | None:
         """Selected non-conflict ephemeral ranges."""
+        raise NotImplementedError
 
-    @abstractmethod
     def get_graph(self) -> digraph:
         """Return the resolve graph, including unsuccessful resolves."""
+        raise NotImplementedError
 
-    @abstractmethod
     def failure_description(self) -> str:
         """Describe a failed resolve."""
-
-    def finalise(self, variants: list[PackageVariant], ephemerals: list[Requirement]) -> list[str] | Cycle:
-        """Return selected family names in dependency then request order, or a cycle."""
-        selected = {variant.name: variant for variant in variants}
-        graph = digraph()
-        graph.add_nodes(set(selected).union(req.name for req in ephemerals))
-        edges = {(variant.name, req.name) for variant in variants
-                 for req in variant.requires_list if not req.conflict}
-        for edge in edges:
-            graph.add_edge(edge)
-        cycle = find_cycle(graph)
-        if cycle:
-            return Cycle([VersionedObject.construct(name, selected[name].version) for name in cycle])
-        return _get_dependency_order(graph, [req.name for req in self.request_list])
+        raise NotImplementedError
 
 
 class Solver(SolverPlugin, _Common):
@@ -2021,6 +2069,8 @@ class Solver(SolverPlugin, _Common):
         self.reduction_test_time = [0.0]
 
         self._init()
+
+        self.package_cache = PackageVariantCache(self)
 
         if self.pr:
             self.pr("request: %s", ' '.join(map(str, package_requests)))
@@ -2404,10 +2454,10 @@ class Solver(SolverPlugin, _Common):
         return keep_going
 
     def _get_variant_slice(self, package_name: str, range_: VersionRange) -> _PackageVariantSlice | None:
-        entries = list(self.package_cache._iter_entries(package_name, range_, ordered=False))
-        if not entries:
-            return None
-        return _PackageVariantSlice(package_name, entries, self)
+        slice_ = self.package_cache.get_variant_slice(
+            package_name=package_name, range_=range_)
+
+        return slice_
 
     def _push_phase(self, phase: _ResolvePhase) -> None:
         depth = len(self.phase_stack)

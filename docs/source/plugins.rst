@@ -57,13 +57,8 @@ raises an error rather than silently selecting another solver.
 Register a subclass of :class:`rez.solver.SolverPlugin` under ``rezplugins.solver``
 or through the ``rez.plugins.solver`` entry point group. Each uncached resolve
 creates a new instance. In ``solve()``, check ``self.request_list.conflict``
-before searching the merged request. For concrete package requirements, call
-``self.package_cache.iter_candidates(name, range_)`` to iterate filtered variants
-in preference order. Each variant exposes its dependencies via ``requires_list``.
-
-Pass the selected variants and non-conflict ephemerals to ``self.finalise()``.
-It returns family names in dependency order or a :class:`rez.solver.Cycle`.
-Report cycles as failures. Implement ``get_graph()`` for all outcomes, including
+before searching the merged request. Return selected variants in dependency
+order and report cycles as failures. Implement ``get_graph()`` for all outcomes, including
 aborts. Increment ``cache_version`` when an algorithm change can alter the
 result. Rez already separates cached results by plugin name, settings under
 ``plugins.solver.<name>`` and variant selection mode.
