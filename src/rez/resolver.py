@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from rez.solver import Solver, SolverCallbackReturn, SolverState, SolverStatus
+from rez.solver import SolverPlugin, SolverCallbackReturn, SolverState, SolverStatus
+from rez.plugin_managers import plugin_manager
 from rez.package_repository import package_repository_manager
 from rez.packages import get_variant, get_last_release_time, Package, Variant
 from rez.package_filter import PackageFilterList, TimestampRule
@@ -88,6 +89,8 @@ class Resolver(object):
             print_stats (bool): If true, print advanced solver stats at the end.
         """
         self.context = context
+        self.solver_name = config.solver
+        self.solver_class = plugin_manager.get_plugin_class("solver", self.solver_name)
         self.package_requests = package_requests
         self.package_paths = package_paths
         self.timestamp = timestamp
@@ -410,7 +413,12 @@ class Resolver(object):
             repo = package_repository_manager.get_repository(path)
             repo_ids.append(repo.uid)
 
+        solver_settings = config.plugins.solver.get(self.solver_name, {})
         t = ["resolve",
+             self.solver_name,
+             self.solver_class.cache_version,
+             sha1(repr(solver_settings).encode("utf8")).hexdigest(),
+             config.variant_select_mode,
              request,
              tuple(repo_ids),
              self.package_filter_hash,
@@ -424,20 +432,21 @@ class Resolver(object):
 
         return str(tuple(t))
 
-    def _solve(self) -> Solver:
-        solver = Solver(package_requests=self.package_requests,
-                        package_paths=self.package_paths,
-                        context=self.context,
-                        package_filter=self.package_filter,
-                        package_orderers=self.package_orderers,
-                        callback=self.callback,
-                        package_load_callback=self.package_load_callback,
-                        building=self.building,
-                        verbosity=self.verbosity,
-                        prune_unfailed=config.prune_failed_graph,
-                        buf=self.buf,
-                        suppress_passive=self.suppress_passive,
-                        print_stats=self.print_stats)
+    def _solve(self) -> SolverPlugin:
+        solver = self.solver_class(
+            package_requests=self.package_requests,
+            package_paths=self.package_paths,
+            context=self.context,
+            package_filter=self.package_filter,
+            package_orderers=self.package_orderers,
+            callback=self.callback,
+            package_load_callback=self.package_load_callback,
+            building=self.building,
+            verbosity=self.verbosity,
+            prune_unfailed=config.prune_failed_graph,
+            buf=self.buf,
+            suppress_passive=self.suppress_passive,
+            print_stats=self.print_stats)
         solver.solve()
 
         return solver
@@ -465,7 +474,7 @@ class Resolver(object):
                 self.resolved_ephemerals_.append(req)
 
     @classmethod
-    def _solver_to_dict(cls, solver: Solver) -> SolverDict:
+    def _solver_to_dict(cls, solver: SolverPlugin) -> SolverDict:
         graph_ = solver.get_graph()
         solve_time = solver.solve_time
         load_time = solver.load_time

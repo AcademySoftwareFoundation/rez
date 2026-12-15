@@ -25,7 +25,7 @@ from rez.exceptions import PackageNotFoundError, ResolveError, \
     PackageFamilyNotFoundError, RezSystemError
 from rez.version import Version, VersionRange
 from rez.version import VersionedObject, Requirement, RequirementList
-from rez.utils.typing import SupportsLessThan, SupportsWrite
+from rez.utils.typing import SupportsLessThan, SupportsStr, SupportsWrite
 from contextlib import contextmanager
 from enum import Enum
 from itertools import product, chain
@@ -154,7 +154,7 @@ class SolverState(object):
     """Represent the current state of the solver instance for use with a
     callback.
     """
-    def __init__(self, num_solves: int, num_fails: int, phase: _ResolvePhase) -> None:
+    def __init__(self, num_solves: int, num_fails: int, phase: SupportsStr) -> None:
         self.num_solves = num_solves
         self.num_fails = num_fails
         self.phase = phase
@@ -1895,14 +1895,97 @@ class _ResolvePhase(_Common):
         return ' '.join(str(x) for x in self.scopes)
 
 
-class Solver(_Common):
-    """Solver.
+class SolverPlugin:
+    """One instance per uncached resolve. Plugins implement search, not caching.
+
+    .. admonition:: Experimental plugin API
+       :class: caution
+
+       The solver plugin API may change between releases. Rez's built-in
+       ``original`` solver is stable and production-tested.
+
+    Use request_list for the merged request. On return from solve(), expose solved results in
+    dependency order, a failed status with a description, or unsolved with an
+    abort_reason. Bump cache_version when selection semantics change.
+    """
+    cache_version = 1
+    abort_reason: str | None = None
+    solve_time: float = 0.0
+    load_time: float = 0.0
+
+    @classmethod
+    def name(cls) -> str:
+        """Return the name of the solver, eg 'original'."""
+        raise NotImplementedError
+
+    def __init__(self,
+                 package_requests: list[Requirement],
+                 package_paths: list[str],
+                 context: ResolvedContext | None = None,
+                 package_filter: PackageFilterBase | None = None,
+                 package_orderers: PackageOrderList | None = None,
+                 callback: Callable[[SolverState], tuple[SolverCallbackReturn, str]] | None = None,
+                 building: bool = False,
+                 verbosity: int = 0,
+                 buf: SupportsWrite | None = None,
+                 package_load_callback: Callable[[Package], Any] | None = None,
+                 prune_unfailed: bool = True,
+                 suppress_passive: bool = False,
+                 print_stats: bool = False) -> None:
+        self.request_list = RequirementList(package_requests)
+        self.package_paths = package_paths
+        self.package_filter = package_filter
+        self.package_orderers = package_orderers
+        self.callback = callback
+        self.prune_unfailed = prune_unfailed
+        self.package_load_callback = package_load_callback
+        self.building = building
+        self.context = context
+        self.pr = _Printer(verbosity, buf=buf, suppress_passive=suppress_passive)
+        self.print_stats = print_stats
+        self.buf = buf
+
+    def solve(self) -> None:
+        """Run the search, honouring the callback when supplied."""
+        raise NotImplementedError
+
+    @property
+    def status(self) -> SolverStatus:
+        """Return solved, failed or unsolved (aborted) after solve()."""
+        raise NotImplementedError
+
+    @property
+    def resolved_packages(self) -> list[PackageVariant] | None:
+        """Selected variants, dependencies first."""
+        raise NotImplementedError
+
+    @property
+    def resolved_ephemerals(self) -> list[Requirement] | None:
+        """Selected non-conflict ephemeral ranges."""
+        raise NotImplementedError
+
+    def get_graph(self) -> digraph:
+        """Return the resolve graph, including unsuccessful resolves."""
+        raise NotImplementedError
+
+    def failure_description(self) -> str:
+        """Describe a failed resolve."""
+        raise NotImplementedError
+
+
+class Solver(SolverPlugin, _Common):
+    """Rez's original solver.
 
     A package solver takes a list of package requests (the 'request'), then
     runs a resolve algorithm in order to determine the 'resolve' - the list of
     non-conflicting packages that include all dependencies.
     """
     max_verbosity = 3
+    cache_version = SOLVER_VERSION
+
+    @classmethod
+    def name(cls) -> str:
+        return "original"
 
     def __init__(self,
                  package_requests: list[Requirement],
@@ -1952,18 +2035,11 @@ class Solver(_Common):
                 effect if `verbosity` > 2.
             print_stats (bool): If true, print advanced solver stats at the end.
         """
-        self.package_paths = package_paths
-        self.package_filter = package_filter
-        self.package_orderers = package_orderers
-        self.callback = callback
-        self.prune_unfailed = prune_unfailed
-        self.package_load_callback = package_load_callback
-        self.building = building
-        self.context = context
-
-        self.pr = _Printer(verbosity, buf=buf, suppress_passive=suppress_passive)
-        self.print_stats = print_stats
-        self.buf = buf
+        super().__init__(package_requests, package_paths, context=context,
+                         package_filter=package_filter, package_orderers=package_orderers,
+                         callback=callback, building=building, verbosity=verbosity, buf=buf,
+                         package_load_callback=package_load_callback, prune_unfailed=prune_unfailed,
+                         suppress_passive=suppress_passive, print_stats=print_stats)
 
         if _force_unoptimised_solver:
             self.optimised = False
@@ -2001,10 +2077,8 @@ class Solver(_Common):
 
         self.package_cache = PackageVariantCache(self)
 
-        # merge the request
         if self.pr:
             self.pr("request: %s", ' '.join(map(str, package_requests)))
-        self.request_list = RequirementList(package_requests)
 
         if self.request_list.conflict:
             req1, req2 = self.request_list.conflict

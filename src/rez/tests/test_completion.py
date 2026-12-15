@@ -38,7 +38,8 @@ class TestCompletion(TestBase):
                         "plugins.build_system",
                         "plugins.release_hook",
                         "plugins.release_vcs",
-                        "plugins.shell"])
+                        "plugins.shell",
+                        "plugins.solver"])
         _eq("plugins.release_vcs.releasable_",
             ["plugins.release_vcs.releasable_branches"])
 

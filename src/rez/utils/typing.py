@@ -12,6 +12,11 @@ class SupportsLessThan(Protocol):
         pass
 
 
+class SupportsStr(Protocol):
+    def __str__(self) -> str:
+        pass
+
+
 class SupportsWrite(Protocol):
     def write(self, __s: str) -> object:
         pass
