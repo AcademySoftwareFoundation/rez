@@ -9,6 +9,10 @@ class BazSolver(SolverPlugin):
     resolved_packages = None
     resolved_ephemerals = None
 
+    @classmethod
+    def name(cls):
+        return "baz"
+
     def solve(self):
         request, = self.request_list
         packages = iter_packages(request.name, request.range, paths=self.package_paths)

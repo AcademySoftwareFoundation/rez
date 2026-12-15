@@ -93,6 +93,7 @@ class TestPluginManagers(TestBase, TempdirMixin):
 
             self.update_settings({"solver": "baz"})
             external = Resolver(None, requests, paths)
+            self.assertEqual(external.solver_class.name(), "baz")
             with patch.object(Solver, "solve", side_effect=AssertionError):
                 external.solve()
             self.assertEqual(str(external.resolved_packages[0].version), "2.6.0")

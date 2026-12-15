@@ -1913,6 +1913,11 @@ class SolverPlugin:
     solve_time: float = 0.0
     load_time: float = 0.0
 
+    @classmethod
+    def name(cls) -> str:
+        """Return the name of the solver, eg 'original'."""
+        raise NotImplementedError
+
     def __init__(self,
                  package_requests: list[Requirement],
                  package_paths: list[str],
