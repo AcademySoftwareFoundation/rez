@@ -24,6 +24,7 @@ Existing plugin types
                           | :class:`rez.build_process.BuildProcessHelper` [2]_        No
    ``build_system``       :class:`rez.build_system.BuildSystem`                       No
    ``command``            :class:`rez.command.Command`                                Yes
+   ``package_order``      :class:`rez.package_order.PackageOrder`                     No
    ``package_repository`` | :class:`rez.package_repository.PackageRepository`         No
                           | :class:`rez.package_resources.PackageFamilyResource`
                           | :class:`rez.package_resources.PackageResourceHelper`
@@ -150,6 +151,7 @@ There is one entry-point per :ref:`plugin type <plugin-types>`:
 * ``rez.plugins.build_process``
 * ``rez.plugins.build_system``
 * ``rez.plugins.command``
+* ``rez.plugins.package_order``
 * ``rez.plugins.package_repository``
 * ``rez.plugins.release_hook``
 * ``rez.plugins.release_vcs``
