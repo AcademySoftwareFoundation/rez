@@ -236,7 +236,10 @@ operation of rez.
 
    Same as :envvar:`REZ_XXX`, except that the format
    is a JSON string. This means that some more complex settings can be overridden,
-   that aren't supported in the non-JSON case (:data:`package_filter` is an example).
+   that aren't supported in the non-JSON case (:data:`package_filter` via
+   :envvar:`REZ_PACKAGE_FILTER_JSON`, and :data:`package_orderers` via
+   :envvar:`REZ_PACKAGE_ORDERERS_JSON` are examples). Note that this applies to
+   top-level settings, not settings under :data:`plugins` (see :ref:`config-plugins`).
    If both forms are present, :envvar:`REZ_XXX` takes precedence.
 
 .. envvar:: REZ_DISABLE_HOME_CONFIG
