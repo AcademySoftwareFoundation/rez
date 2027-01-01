@@ -18,6 +18,8 @@ class VersionedObject(_Common):
         Note that ``-``, ``@`` or ``#`` can be used as the seperator between object name
         and version, however this is purely cosmetic. ``foo-1`` is the same as ``foo@1``.
     """
+    __slots__ = ("name_", "version_", "sep_")
+
     sep_regex_str = r'[-@#]'
     sep_regex = re.compile(sep_regex_str)
 
@@ -136,6 +138,8 @@ class Requirement(_Common):
     - ``foo<3``
     - ``foo==1.0.1``
     """
+    __slots__ = ("name_", "range_", "negate_", "conflict_", "_str", "sep_")
+
     sep_regex = re.compile(r'[-@#=<>]')
 
     def __init__(self, s: str | None, invalid_bound_error: bool = True) -> None:
@@ -154,10 +158,11 @@ class Requirement(_Common):
         if s is None:
             return
 
-        self.conflict_ = s.startswith('!')
+        prefix = s[:1]
+        self.conflict_ = prefix == '!'
         if self.conflict_:
             s = s[1:]
-        elif s.startswith('~'):
+        elif prefix == '~':
             s = s[1:]
             self.negate_ = True
             self.conflict_ = True
@@ -372,6 +377,11 @@ class RequirementList(_Common):
     optimal form, merging any requirements for common objects. Order of objects
     is retained.
     """
+    __slots__ = (
+        "requirements_", "conflict_", "requirements_dict", "names_",
+        "conflict_names_"
+    )
+
     def __init__(self, requirements: Iterable[Requirement]) -> None:
         """
         Args:

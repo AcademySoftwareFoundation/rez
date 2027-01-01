@@ -155,6 +155,8 @@ class ResourceHandle(object):
     A handle uniquely identifies a resource. A handle can be stored and used
     with a `ResourcePool` to retrieve the same resource at a later date.
     """
+    __slots__ = ("key", "variables")
+
     def __init__(self, key: str, variables: dict[str, Any] | None = None) -> None:
         self.key = key
         self.variables = variables or {}

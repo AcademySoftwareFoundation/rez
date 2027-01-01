@@ -75,6 +75,8 @@ class PackageRequest(Requirement):
         >>> print(pr.name, pr.range)
         foo 1.3+
     """
+    __slots__ = ("ephemeral",)
+
     def __init__(self, s: str) -> None:
         super(PackageRequest, self).__init__(s)
 

@@ -18,10 +18,18 @@ if TYPE_CHECKING:
 
 CallableT = TypeVar("CallableT", bound=Callable)
 
-re_token = re.compile(r"[a-zA-Z0-9_]+")
+_version_chars = frozenset(string.ascii_letters + string.digits + '_')
+
+# shared AlphanumericVersionToken objects, by token string (see Version), and
+# shared range bound versions, by version string (see _VersionRangeParser)
+_alphanumeric_tokens: dict[str, AlphanumericVersionToken] = {}
+_range_versions: dict[str, Version] = {}
+_MAX_CACHED_TOKENS = 100000
 
 
 class _Comparable(_Common):
+    __slots__ = ()
+
     def __gt__(self, other: _Comparable) -> bool:
         return not (self < other or self == other)
 
@@ -33,6 +41,8 @@ class _Comparable(_Common):
 
 
 class _ReversedComparable(_Common):
+    __slots__ = ("value",)
+
     def __init__(self, value: _Comparable) -> None:
         self.value = value
 
@@ -72,6 +82,8 @@ class VersionToken(_Comparable):
     Version tokens are only allowed to contain alphanumerics (any case) and
     underscores.
     """
+    __slots__ = ()
+
     def __init__(self, token: str) -> None:
         """
         Args:
@@ -117,6 +129,8 @@ class NumericToken(VersionToken):
 
     Version token supporting numbers only. Padding is ignored.
     """
+    __slots__ = ("n",)
+
     def __init__(self, token: str) -> None:
         if not token.isdigit():
             raise VersionError("Invalid version token: '%s'" % token)
@@ -154,6 +168,8 @@ class NumericToken(VersionToken):
 
 class _SubToken(_Comparable):
     """Used internally by AlphanumericVersionToken."""
+    __slots__ = ("s", "n")
+
     def __init__(self, s: str) -> None:
         self.s = s
         self.n = int(s) if s.isdigit() else None
@@ -164,8 +180,10 @@ class _SubToken(_Comparable):
         if self.n is None:
             return (self.s < other.s) if other.n is None else True
         else:
-            return False if other.n is None \
-                else ((self.n, self.s) < (other.n, other.s))
+            return False if other.n is None else (
+                self.n < other.n
+                or (self.n == other.n and self.s < other.s)
+            )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, _SubToken):
@@ -201,6 +219,8 @@ class AlphanumericVersionToken(VersionToken):
     - ``alpha`` < ``alpha3``
     - ``gamma33`` < ``33gamma``
     """
+    __slots__ = ("subtokens",)
+
     numeric_regex = re.compile("[0-9]+")
     regex = re.compile(r"[a-zA-Z0-9_]+\Z")
 
@@ -245,22 +265,37 @@ class AlphanumericVersionToken(VersionToken):
 
     @classmethod
     def _parse(cls, s: str) -> list[_SubToken]:
-        subtokens = []
-        alphas = cls.numeric_regex.split(s)
-        numerics = cls.numeric_regex.findall(s)
-        b = True
+        if cls is not AlphanumericVersionToken:
+            subtokens = []
+            alphas = cls.numeric_regex.split(s)
+            numerics = cls.numeric_regex.findall(s)
+            parse_alpha = True
+            while alphas or numerics:
+                if parse_alpha:
+                    alpha = alphas[0]
+                    alphas = alphas[1:]
+                    if alpha:
+                        subtokens.append(_SubToken(alpha))
+                else:
+                    numeric = numerics[0]
+                    numerics = numerics[1:]
+                    subtokens.append(_SubToken(numeric))
+                parse_alpha = not parse_alpha
+            return subtokens
 
-        while alphas or numerics:
-            if b:
-                alpha = alphas[0]
-                alphas = alphas[1:]
-                if alpha:
-                    subtokens.append(_SubToken(alpha))
-            else:
-                numeric = numerics[0]
-                numerics = numerics[1:]
-                subtokens.append(_SubToken(numeric))
-            b = not b
+        if s.isdigit() or s.isalpha():
+            return [_SubToken(s)]
+
+        subtokens = []
+        start = 0
+        numeric = s[0].isdigit()
+        for i in range(1, len(s)):
+            is_numeric = s[i].isdigit()
+            if is_numeric != numeric:
+                subtokens.append(_SubToken(s[start:i]))
+                start = i
+                numeric = is_numeric
+        subtokens.append(_SubToken(s[start:]))
 
         return subtokens
 
@@ -294,6 +329,8 @@ class Version(_Comparable):
     The empty version ``''`` is the smallest possible version, and can be used to
     represent an unversioned resource.
     """
+    __slots__ = ("tokens", "seps", "_str", "_hash")
+
     inf = None
 
     def __init__(self, ver_str: str | None = '',
@@ -310,22 +347,50 @@ class Version(_Comparable):
         self._hash: int | None = None
 
         if ver_str:
-            toks = re_token.findall(ver_str)
+            toks = []
+            seps = []
+            start = 0
+            invalid_syntax = False
+            for i, char in enumerate(ver_str):
+                if char not in _version_chars:
+                    if i == start:
+                        invalid_syntax = True
+                    else:
+                        toks.append(ver_str[start:i])
+                    seps.append(char)
+                    start = i + 1
+
+            if start < len(ver_str):
+                toks.append(ver_str[start:])
+            else:
+                invalid_syntax = True
+
             if not toks:
                 raise VersionError(ver_str)
-
-            seps = re_token.split(ver_str)
-            if seps[0] or seps[-1] or max(len(x) for x in seps) > 1:
+            if invalid_syntax:
                 raise VersionError("Invalid version syntax: '%s'" % ver_str)
 
-            for tok in toks:
-                try:
-                    self.tokens.append(make_token(tok))
-                except VersionError as e:
-                    raise VersionError("Invalid version '%s': %s"
-                                       % (ver_str, str(e)))
+            if make_token is AlphanumericVersionToken:
+                # tokens are immutable (copy() and trim() already share them),
+                # so versions share one token object per distinct token string
+                cache = _alphanumeric_tokens
+                for tok in toks:
+                    token = cache.get(tok)
+                    if token is None:
+                        token = AlphanumericVersionToken.__new__(AlphanumericVersionToken)
+                        token.subtokens = AlphanumericVersionToken._parse(tok)
+                        if len(cache) < _MAX_CACHED_TOKENS:
+                            cache[tok] = token
+                    self.tokens.append(token)
+            else:
+                for tok in toks:
+                    try:
+                        self.tokens.append(make_token(tok))
+                    except VersionError as e:
+                        raise VersionError("Invalid version '%s': %s"
+                                           % (ver_str, str(e)))
 
-            self.seps = seps[1:-1]
+            self.seps = seps
 
     def copy(self) -> Version:
         """
@@ -464,6 +529,8 @@ Version.inf.tokens = None
 
 
 class _LowerBound(_Comparable):
+    __slots__ = ("version", "inclusive")
+
     min = None
 
     def __init__(self, version: Version, inclusive: bool) -> None:
@@ -502,6 +569,8 @@ _LowerBound.min = _LowerBound(Version(), True)
 
 
 class _UpperBound(_Comparable):
+    __slots__ = ("version", "inclusive")
+
     inf = None
 
     def __init__(self, version: Version, inclusive: bool) -> None:
@@ -539,6 +608,8 @@ _UpperBound.inf = _UpperBound(Version.inf, True)
 
 
 class _Bound(_Comparable):
+    __slots__ = ("lower", "upper")
+
     any = None
 
     def __init__(self, lower: _LowerBound | None = None,
@@ -633,8 +704,9 @@ def _action(fn: CallableT) -> CallableT:
         if self.debug:
             label = fn.__name__.replace("_act_", "")
             print("%-21s: %s" % (label, self._input_string))
-            for key, value in self._groups.items():
-                print("    %-17s= %s" % (key, value))
+            groups = self._groups.groupdict()
+            for key in self.regex.groupindex:
+                print("    %-17s= %s" % (key, groups.get(key)))
             print("    %-17s= %s" % ("bounds", self.bounds))
         return result
 
@@ -642,6 +714,11 @@ def _action(fn: CallableT) -> CallableT:
 
 
 class _VersionRangeParser(object):
+    __slots__ = (
+        "make_token", "_groups", "_input_string", "bounds",
+        "invalid_bound_error"
+    )
+
     debug = False  # set to True to enable parser debugging
 
     re_flags = (re.VERBOSE | re.DEBUG) if debug else re.VERBOSE
@@ -662,6 +739,20 @@ class _VersionRangeParser(object):
     # template class is instantiated.
     #
     version_group = r"([0-9a-zA-Z_]+(?:[.-][0-9a-zA-Z_]+)*)"
+
+    range_asc_group = (
+        "(?P<range_asc>"
+        "    (?P<range_lower_asc>"
+        "       (?P<range_lower_asc_prefix>>|>=)?"  # Lower bound is exclusive?
+        "       (?P<range_lower_asc_version>{version_group})?"
+        r"       (?(range_lower_asc_prefix)|\+)?"  # + only if lower bound is not exclusive
+        "   )(?P<range_upper_asc>"
+        "       (?(range_lower_asc_version),?|)"  # , only if lower bound is found
+        "       (?P<range_upper_asc_prefix><(?={version_group})|<=)"  # <= only if followed by a version group
+        "       (?P<range_upper_asc_version>{version_group})?"
+        "   )"
+        ")"
+    ).format(version_group=version_group)
 
     version_range_regex = (
         # Match a version number (e.g. 1.0.0)
@@ -694,17 +785,7 @@ class _VersionRangeParser(object):
         "    )$"
         "|"
         # Or match a range in ascending order (e.g. 1.0.0+<2.0.0)
-        "    ^(?P<range_asc>"
-        "        (?P<range_lower_asc>"
-        "           (?P<range_lower_asc_prefix>>|>=)?"  # Lower bound is exclusive?
-        "           (?P<range_lower_asc_version>{version_group})?"
-        r"           (?(range_lower_asc_prefix)|\+)?"  # + only if lower bound is not exclusive
-        "       )(?P<range_upper_asc>"
-        "           (?(range_lower_asc_version),?|)"  # , only if lower bound is found
-        "           (?P<range_upper_asc_prefix><(?={version_group})|<=)"  # <= only if followed by a version group
-        "           (?P<range_upper_asc_version>{version_group})?"
-        "       )"
-        "    )$"
+        "    ^{range_asc_group}$"
         "|"
         # Or match a range in descending order (e.g. <=2.0.0,1.0.0+)
         "    ^(?P<range_desc>"
@@ -720,15 +801,16 @@ class _VersionRangeParser(object):
         "           (?P<range_lower_desc_version>{version_group})?"
         "       )"
         "    )$"
-    ).format(version_group=version_group)
+    ).format(version_group=version_group, range_asc_group=range_asc_group)
 
     regex = re.compile(version_range_regex, re_flags)
+    range_asc_regex = re.compile(range_asc_group, re.VERBOSE)
 
     def __init__(self, input_string: str,
                  make_token: Callable[[str], VersionToken],
                  invalid_bound_error: bool = True) -> None:
         self.make_token = make_token
-        self._groups: dict[str, Any | None] = {}
+        self._groups: Any = None
         self._input_string = input_string
         self.bounds = []
         self.invalid_bound_error = invalid_bound_error
@@ -746,7 +828,11 @@ class _VersionRangeParser(object):
                 self.bounds = []
                 continue
 
-            match = re.search(self.regex, part)
+            match = None
+            if '<' in part and part[0] != '<':
+                match = self.range_asc_regex.fullmatch(part)
+            if match is None:
+                match = self.regex.search(part)
             if not match:
                 raise ParseException("Syntax error in version range '%s'" % part)
 
@@ -754,29 +840,29 @@ class _VersionRangeParser(object):
                 # we're already the 'any' range regardless, so avoid more work
                 continue
 
-            self._groups = match.groupdict()
+            self._groups = match
 
             # Note: the following is ordered by approx likelihood of use
 
-            if self._groups['range_asc']:
+            if match.lastgroup == 'range_asc':
                 self._act_lower_and_upper_bound_asc()
 
-            elif self._groups['version']:
+            elif match.lastgroup == 'version':
                 self._act_version()
 
-            elif self._groups['lower_bound']:
+            elif match.lastgroup == 'lower_bound':
                 self._act_lower_bound()
 
-            elif self._groups['exact_version']:
+            elif match.lastgroup == 'exact_version':
                 self._act_exact_version()
 
-            elif self._groups['range_desc']:
+            elif match.lastgroup == 'range_desc':
                 self._act_lower_and_upper_bound_desc()
 
-            elif self._groups['inclusive_bound']:
+            elif match.lastgroup == 'inclusive_bound':
                 self._act_bound()
 
-            elif self._groups['upper_bound']:
+            elif match.lastgroup == 'upper_bound' and match['upper_bound']:
                 self._act_upper_bound()
 
     def _is_lower_bound_exclusive(self, token: str | None) -> bool:
@@ -786,7 +872,16 @@ class _VersionRangeParser(object):
         return (token == "<")
 
     def _create_version_from_token(self, token: str | None) -> Version:
-        return Version(token, make_token=self.make_token)
+        if self.make_token is not AlphanumericVersionToken or not token:
+            return Version(token, self.make_token)
+
+        # versions are immutable, so ranges share one object per version string
+        version = _range_versions.get(token)
+        if version is None:
+            version = Version(token)
+            if len(_range_versions) < _MAX_CACHED_TOKENS:
+                _range_versions[token] = version
+        return version
 
     @_action
     def _act_version(self) -> None:
@@ -794,7 +889,8 @@ class _VersionRangeParser(object):
         lower_bound = _LowerBound(version, True)
         upper_bound = _UpperBound(version.next(), False) if version else None
 
-        self.bounds.append(_Bound(lower_bound, upper_bound))
+        validate_bound = self.make_token is not AlphanumericVersionToken
+        self.bounds.append(_Bound(lower_bound, upper_bound, invalid_bound_error=validate_bound))
 
     @_action
     def _act_exact_version(self) -> None:
@@ -802,7 +898,7 @@ class _VersionRangeParser(object):
         lower_bound = _LowerBound(version, True)
         upper_bound = _UpperBound(version, True)
 
-        self.bounds.append(_Bound(lower_bound, upper_bound))
+        self.bounds.append(_Bound(lower_bound, upper_bound, invalid_bound_error=False))
 
     @_action
     def _act_bound(self) -> None:
@@ -820,7 +916,7 @@ class _VersionRangeParser(object):
         exclusive = self._is_lower_bound_exclusive(self._groups['lower_bound_prefix'])
         lower_bound = _LowerBound(version, not exclusive)
 
-        self.bounds.append(_Bound(lower_bound, None))
+        self.bounds.append(_Bound(lower_bound, None, invalid_bound_error=False))
 
     @_action
     def _act_upper_bound(self) -> None:
@@ -828,7 +924,7 @@ class _VersionRangeParser(object):
         exclusive = self._is_upper_bound_exclusive(self._groups['upper_bound_prefix'])
         upper_bound = _UpperBound(version, not exclusive)
 
-        self.bounds.append(_Bound(None, upper_bound))
+        self.bounds.append(_Bound(None, upper_bound, invalid_bound_error=False))
 
     @_action
     def _act_lower_and_upper_bound_asc(self) -> None:
@@ -922,6 +1018,8 @@ class VersionRange(_Comparable):
     valid version range syntax. For example, ``>`` is a valid range - read like
     ``>''``, it means ``any version greater than the empty version``.
     """
+    __slots__ = ("_str", "bounds")
+
     def __init__(self, range_str: str | None = '',
                  make_token: Callable[[str], VersionToken] = AlphanumericVersionToken,
                  invalid_bound_error: bool = True) -> None:
@@ -937,6 +1035,9 @@ class VersionRange(_Comparable):
         self._str: str | None = None
         self.bounds = []  # note: kept in ascending order
         if range_str is None:
+            return
+        if not range_str:
+            self.bounds.append(_Bound.any)
             return
 
         try:
@@ -1378,12 +1479,22 @@ class VersionRange(_Comparable):
 
     @classmethod
     def _intersection(cls, bounds1: list[_Bound], bounds2: list[_Bound]) -> list[_Bound]:
+        # Both lists are sorted and their bounds don't overlap, so walk them
+        # together, advancing past whichever bound ends first. This is linear
+        # rather than quadratic, which matters for ranges of many exact
+        # versions, such as the solver's '==1.0|==1.1|...' ranges.
         new_bounds = []
-        for bound1 in bounds1:
-            for bound2 in bounds2:
-                b = bound1.intersection(bound2)
-                if b:
-                    new_bounds.append(b)
+        i = j = 0
+        while i < len(bounds1) and j < len(bounds2):
+            bound1 = bounds1[i]
+            bound2 = bounds2[j]
+            b = bound1.intersection(bound2)
+            if b:
+                new_bounds.append(b)
+            if bound1.upper < bound2.upper:  # type: ignore[operator]
+                i += 1
+            else:
+                j += 1
         return new_bounds
 
     @classmethod
@@ -1453,7 +1564,14 @@ class VersionRange(_Comparable):
         return False
 
 
-class _ContainsVersionIterator(object):
+class _ContainsVersionIterator(_Common):
+    __slots__ = (
+        "mode", "range_", "index", "nbounds", "_constant", "fn", "it",
+        "keyfunc", "next_fn"
+    )
+    __str__ = object.__str__
+    __repr__ = object.__repr__
+
     MODE_INTERSECTING = 0
     MODE_NON_INTERSECTING = 2
     MODE_ALL = 3
