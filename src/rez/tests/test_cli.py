@@ -5,7 +5,7 @@
 """
 test running of all commandline tools (just -h on each)
 """
-from rez.tests.util import TestBase
+from rez.tests.util import TempdirMixin, TestBase
 import argparse
 import contextlib
 import io
@@ -13,12 +13,15 @@ import os
 import os.path
 import subprocess
 import sys
+import tempfile
 import unittest
 from tempfile import TemporaryFile
 from unittest.mock import patch
 
+from rez.exceptions import PluginNotFoundError, ResourceError
 from rez.system import system
 from rez.cli._entry_points import get_specifications
+from rez.cli import build as build_module
 from rez.cli._main import setup_parser
 from rez.cli import complete as complete_module
 from rez.cli.complete import command as complete_command
@@ -60,6 +63,62 @@ class TestImports(TestBase):
 
             binfile = os.path.join(system.rez_bin_path, toolname)
             subprocess.check_output([binfile, "-h"])
+
+
+class TestBuildParser(TestBase, TempdirMixin):
+    """Test build/release argument parsing in a dir with a broken package."""
+
+    BROKEN_PACKAGES = (
+        ("name = 'foo'\nversion = '1.0'\nbuild_system = 'bogus'\n", PluginNotFoundError),
+        ("name = 'foo'\nversion = (\n", ResourceError),
+        ("name = 'foo'\nversion = '1.0'\nrequires = 5\n", Exception),
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        TempdirMixin.setUpClass()
+        cls.settings = {}
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        TempdirMixin.tearDownClass()
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.addCleanup(os.chdir, os.getcwd())
+
+    def _enter_package(self, source) -> None:
+        path = tempfile.mkdtemp(dir=self.root)
+        with open(os.path.join(path, "package.py"), "w") as f:
+            f.write(source)
+        os.chdir(path)
+
+        patcher = patch.object(build_module, "_package", None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_help_with_broken_package(self) -> None:
+        """--help must work even if the package in the cwd can't be used."""
+        for source, _ in self.BROKEN_PACKAGES:
+            for command in ("build", "release"):
+                with self.subTest(source=source, command=command):
+                    self._enter_package(source)
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        with self.assertRaises(SystemExit) as cm:
+                            setup_parser().parse_args([command, "--help"])
+                    self.assertEqual(cm.exception.code, 0)
+                    self.assertIn("--build-system", buf.getvalue())
+
+    def test_build_with_broken_package(self) -> None:
+        """An actual build must still report the error."""
+        for source, error in self.BROKEN_PACKAGES:
+            with self.subTest(source=source):
+                self._enter_package(source)
+                parser = setup_parser()
+                opts = parser.parse_args(["build"])
+                with self.assertRaises(error):
+                    build_module.command(opts, parser)
 
 
 class TestComplete(TestBase):

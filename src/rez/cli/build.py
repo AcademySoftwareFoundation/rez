@@ -47,11 +47,16 @@ def setup_parser_common(parser) -> None:
 
     # add build system choices valid for this package
     try:
-        package = get_current_developer_package()
-    except PackageMetadataError:
-        package = None  # no package, or bad package
+        try:
+            package = get_current_developer_package()
+        except PackageMetadataError:
+            package = None  # no package, or bad package
 
-    clss = get_valid_build_systems(os.getcwd(), package=package)
+        clss = get_valid_build_systems(os.getcwd(), package=package)
+    except Exception:
+        # Don't fail here, so that --help works even if the package is broken.
+        # The command itself loads the package again, and reports the error.
+        clss = []
 
     if clss:
         if len(clss) == 1:
